@@ -650,6 +650,7 @@ class ColmapViewer {
     this.splatsPointCount = 0;
     this.sceneCenter = null;
     this.overviewPointBounds = null;
+    this.rigLimit = 0;
     this.alignmentRotation = null;
     this._updateAlignmentControl();
 
@@ -1520,6 +1521,7 @@ class ColmapViewer {
   }
 
   _sceneExtent() {
+    if (this.overviewPointBounds?.radius) return 2 * this.overviewPointBounds.radius;
     if (this.overviewPointBounds) {
       const size = this.overviewPointBounds.max.subtract(this.overviewPointBounds.min);
       return Math.max(size.x, size.y, size.z) || 1.0;
@@ -1545,13 +1547,29 @@ class ColmapViewer {
 
   _createFrusta(cams) {
     if (!cams.length) return;
-    const size = this.pointsMesh ? this._sceneExtent() : cams.reduce((size, camera) => Math.max(size, camera.center.length()), 1);
+    // A whole rig can be far from a small subject. Preserve that group while
+    // rejecting isolated poses beyond both the cloud and typical camera range.
+    this.rigLimit = 0;
+    if (this.overviewPointBounds?.radius && cams.length >= 3) {
+      const distances = cams.map(camera => BABYLON.Vector3.Distance(camera.center, this.overviewPointBounds.center))
+        .filter(Number.isFinite).sort((a, b) => a - b);
+      if (distances.length >= 3) this.rigLimit = 2 * distances[(distances.length - 1) >> 1];
+    }
+    const visible = cams.filter(camera => this._visiblePose(camera));
+    if (visible.length !== cams.length) console.warn("Hidden out-of-range camera poses:", cams.length - visible.length);
+    const size = this.overviewPointBounds ? this._sceneExtent()
+      : 2 * (this._robustBounds(visible.map(camera => camera.center))?.radius || 1);
     this.frustumDepth = size * 0.04;
-    this.frustumLines = cams.map((camera) => {
+    // Keep original indices for the photo strip and selection, even for hidden poses.
+    this.dotIndices = new Map();
+    this.frustumLines = cams.map((camera, index) => {
+      if (!this._visiblePose(camera)) return [];
+      this.dotIndices.set(index, this.dotIndices.size);
       const corners = this._imageCorners(camera, this.frustumDepth).map(point =>
         BABYLON.Vector3.TransformNormal(point, camera.R).add(camera.center));
       return corners.flatMap((point, index) => [[camera.center, point], [point, corners[(index + 1) % 4]]]);
     });
+    if (!visible.length) return;
     const mesh = BABYLON.MeshBuilder.CreateLineSystem("camera-wireframes", { lines: this.frustumLines.flat(), updatable: true }, this.scene);
     mesh.parent = this.frustumGroup;
     mesh.isPickable = false;
@@ -1560,16 +1578,14 @@ class ColmapViewer {
     this.cameraLineMeshes = [mesh];
 
     // One sphere mesh for all camera centers, including large reconstructions.
-    const dots = BABYLON.MeshBuilder.CreateSphere("camera-centers", { diameter: 0.004 * size, segments: 6 }, this.scene);
+    const dots = BABYLON.MeshBuilder.CreateSphere("camera-centers", { diameter: 0.002 * size, segments: 6 }, this.scene);
     dots.material = new BABYLON.StandardMaterial("camera-center-material", this.scene);
     dots.material.disableLighting = true;
     dots.isPickable = false;
     dots.parent = this.frustumGroup;
-    this.dotIndices = new Map();
-    const matrices = new Float32Array(cams.length * 16);
+    const matrices = new Float32Array(visible.length * 16);
     const matrix = new BABYLON.Matrix();
-    cams.forEach(({center}, index) => {
-      this.dotIndices.set(index, index);
+    visible.forEach(({center}, index) => {
       BABYLON.Matrix.TranslationToRef(center.x, center.y, center.z, matrix);
       matrix.copyToArray(matrices, index * 16);
     });
@@ -1633,7 +1649,7 @@ class ColmapViewer {
     const candidates = [];
     if (this.showCams) {
       for (let index = 0; index < this.cameras.length; index++) {
-        if (!this.photoItems[index]?.thumbnail) continue;
+        if (!this.photoItems[index]?.thumbnail || !this._visiblePose(this.cameras[index])) continue;
         const camera = this.cameras[index];
         const distance = BABYLON.Vector3.DistanceSquared(camera.center, this.camera.position);
         const radius = this.frustumDepth * 2;
@@ -1714,7 +1730,7 @@ class ColmapViewer {
   // ------------------- camera framing -------------------
 
   _cameraPlaneRotation() {
-    const cameras = this.cameras.filter(camera => camera.center.asArray().every(Number.isFinite));
+    const cameras = this.cameras.filter(camera => this._visiblePose(camera));
     if (cameras.length < 3) throw new Error("At least three camera centers are needed to fit a plane.");
     const center = cameras.reduce((sum, camera) => sum.add(camera.center), BABYLON.Vector3.Zero()).scale(1 / cameras.length);
     const offsets = cameras.map(camera => camera.center.subtract(center));
@@ -1814,18 +1830,34 @@ class ColmapViewer {
   }
 
   _robustBounds(points) {
-    const finite = points.filter(point => [point.x, point.y, point.z].every(Number.isFinite));
+    const finite = [];
+    const step = Math.max(1, Math.ceil(points.length / 20000));
+    for (let i = 0; i < points.length; i += step) {
+      const point = points[i];
+      if ([point.x, point.y, point.z].every(Number.isFinite)) finite.push(point);
+    }
     if (!finite.length) return null;
     // Trim 5% from each end independently on each axis. Small sets (<20)
     // retain all coordinates, since they provide too little evidence to trim.
     const trim = Math.floor(finite.length * 0.05);
     const min = new BABYLON.Vector3(), max = new BABYLON.Vector3();
+    const center = new BABYLON.Vector3();
     for (const axis of ["x", "y", "z"]) {
       const values = finite.map(point => point[axis]).sort((a, b) => a - b);
       min[axis] = values[trim];
       max[axis] = values[values.length - 1 - trim];
+      const mid = values.length >> 1;
+      center[axis] = (values[mid] + values[values.length - 1 - mid]) / 2;
     }
-    return { min, max };
+    const distances = finite.map(point => BABYLON.Vector3.Distance(point, center)).sort((a, b) => a - b);
+    const radius = distances[distances.length - 1 - trim];
+    return { min, max, center, radius };
+  }
+
+  _visiblePose(camera) {
+    const { center, radius } = this.overviewPointBounds ?? {};
+    return camera.center.asArray().every(Number.isFinite) &&
+      (!radius || BABYLON.Vector3.Distance(camera.center, center) <= Math.max(12 * radius, this.rigLimit ?? 0));
   }
 
   frameScene() {
@@ -1833,7 +1865,7 @@ class ColmapViewer {
     if (this._pointStream) this._pointStream.userNavigated = true;
     // Treat cameras separately so their small population is not overwhelmed
     // by the much larger point cloud, while rejecting stray cameras too.
-    const bounds = [this.overviewPointBounds, this._robustBounds(this.cameras.map(camera => camera.center))].filter(Boolean);
+    const bounds = [this.overviewPointBounds, this._robustBounds(this.cameras.filter((_, i) => !this.dotIndices || this.dotIndices.has(i)).map(camera => camera.center))].filter(Boolean);
     this._frameBounds(bounds);
   }
 
@@ -1903,7 +1935,9 @@ class ColmapViewer {
 
   _gotoCam(i) {
     if (!this.cameras.length) return;
-    this.camIndex = (i + this.cameras.length) % this.cameras.length;
+    const index = (i + this.cameras.length) % this.cameras.length;
+    if (!this.cameras[index].center.asArray().every(Number.isFinite)) return;
+    this.camIndex = index;
     this.cameraViewMode = "photo";
     const selected = this.cameras[this.camIndex];
     const pos = selected.center;

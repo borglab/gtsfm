@@ -497,3 +497,19 @@ test('3D points appear before EOF and finish without waiting for camera metadata
     v.engine.dispose();
   }
 });
+
+
+test('distant poses do not inflate markers or renumber photo selections', () => {
+  const v = fixture();
+  const points = Array.from({length: 100}, (_, i) => new BABYLON.Vector3(i / 100, 0, 0));
+  points.push(new BABYLON.Vector3(1e8, 0, 0));
+  v.overviewPointBounds = v._robustBounds(points);
+  v.cameras = [1, 1e8, 2, NaN].map(x => ({center: new BABYLON.Vector3(x, 0, 0), R: BABYLON.Matrix.Identity()}));
+  v._createFrusta(v.cameras);
+  assert.equal(v.cameraDots.thinInstanceCount, 2);
+  assert.equal(v.dotIndices.get(2), 1);
+  assert.equal(v.frustumLines[1].length, 0);
+  assert.equal(v.cameraLineMeshes[0].getTotalVertices(), 32);
+  assert.ok(v._sceneExtent() < 1.1);
+  v.engine.dispose();
+});
