@@ -513,3 +513,26 @@ test('distant poses do not inflate markers or renumber photo selections', () => 
   assert.ok(v._sceneExtent() < 1.1);
   v.engine.dispose();
 });
+
+test('automatic alignment preserves handedness and overview resets to the photographer side', () => {
+  const v = fixture();
+  v.mode = 'scene';
+  const tilt = BABYLON.Matrix.RotationX(0.4);
+  v.cameras = [0, 0.1, -0.1].map(x => ({center: new BABYLON.Vector3(x, -1, 1), R: tilt}));
+  v.overviewPointBounds = v._robustBounds([BABYLON.Vector3.One(), BABYLON.Vector3.One().negate()]);
+  const rotation = v._sceneUpRotation();
+  close(rotation.determinant(), 1);
+  close(BABYLON.Vector3.TransformNormal(BABYLON.Vector3.Up(), tilt.multiply(rotation)).y, 1);
+  v.frameScene();
+  assert.ok(v.camera.position.z > 0);
+  close(v.camera.beta, Math.PI / 3);
+  const initial = v.camera.position.clone();
+  const key = key => v._handleShortcut({key, preventDefault() {}});
+  key('f');
+  assert.ok(v.camera.position.z < 0);
+  key('t');
+  assert.ok(v.camera.position.y < 0);
+  key('r');
+  assert.ok(v.camera.position.equalsWithEpsilon(initial, 1e-5));
+  v.engine.dispose();
+});
