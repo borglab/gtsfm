@@ -121,7 +121,7 @@ class ColmapViewer {
   _handleShortcut(event) {
     if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.target?.isContentEditable || event.target?.closest?.("input, textarea, select, [role=dialog]")) return;
-    if (this.mode !== "scene" || this.isBusy()) return;
+    if (this.mode !== "scene" || this.isBusy() || this.canvas?.getClientRects().length === 0) return;
     const key = event.key.toLowerCase();
     if (this.pendingView && ["r", "f", "t"].includes(key)) this.pendingView.userNavigated = true;
     if (key === "r") this.frameScene();
@@ -269,7 +269,7 @@ class ColmapViewer {
     this.overlayTheme = theme;
     const lightBackground = theme === "light-gray" || theme === "white";
     const cameraColor = lightBackground
-      ? new BABYLON.Color3(0.08, 0.09, 0.1)
+      ? new BABYLON.Color3(0.1, 0.1, 0.1)
       : new BABYLON.Color3(0.96, 0.97, 0.98);
     const gridColor = lightBackground
       ? new BABYLON.Color3(0.56, 0.57, 0.57)
@@ -1583,7 +1583,7 @@ class ColmapViewer {
     if (visible.length !== cams.length) console.warn("Hidden out-of-range camera poses:", cams.length - visible.length);
     const size = this.overviewPointBounds ? this._sceneExtent()
       : 2 * (this._robustBounds(visible.map(camera => camera.center))?.radius || 1);
-    this.frustumDepth = size * 0.04;
+    this.frustumDepth = size * 0.006;
     // Keep original indices for the photo strip and selection, even for hidden poses.
     this.dotIndices = new Map();
     this.frustumLines = cams.map((camera, index) => {
@@ -1602,7 +1602,7 @@ class ColmapViewer {
     this.cameraLineMeshes = [mesh];
 
     // One sphere mesh for all camera centers, including large reconstructions.
-    const dots = BABYLON.MeshBuilder.CreateSphere("camera-centers", { diameter: 0.002 * size, segments: 6 }, this.scene);
+    const dots = BABYLON.MeshBuilder.CreateSphere("camera-centers", { diameter: 0.0015 * size, segments: 6 }, this.scene);
     dots.material = new BABYLON.StandardMaterial("camera-center-material", this.scene);
     dots.material.disableLighting = true;
     dots.isPickable = false;
