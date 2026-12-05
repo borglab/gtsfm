@@ -4,6 +4,7 @@ Authors: Ayush Baid
 """
 
 import unittest
+from unittest.mock import patch
 
 import gtsam  # type: ignore
 import numpy as np
@@ -75,16 +76,20 @@ class TestTwoViewEstimator(unittest.TestCase):
         i2Ei1 = EssentialMatrix(i2Ti1.rotation(), Unit3(i2Ti1.translation()))
 
         # Perform bundle adjustment.
-        i2Ri1_optimized, i2Ui1_optimized, corr_idxs = self.two_view_estimator.bundle_adjust(
-            keypoints_i1=self.keypoints_i1,
-            keypoints_i2=self.keypoints_i2,
-            verified_corr_idxs=self.corr_idxs,
-            camera_intrinsics_i1=Cal3Bundler(),
-            camera_intrinsics_i2=Cal3Bundler(),
-            i2Ri1_initial=i2Ei1.rotation(),
-            i2Ui1_initial=i2Ei1.direction(),
-            i2Ti1_prior=None,
-        )
+        params = gtsam.LevenbergMarquardtParams()
+        with patch.object(gtsam, "LevenbergMarquardtParams", return_value=params) as make_params:
+            i2Ri1_optimized, i2Ui1_optimized, corr_idxs = self.two_view_estimator.bundle_adjust(
+                keypoints_i1=self.keypoints_i1,
+                keypoints_i2=self.keypoints_i2,
+                verified_corr_idxs=self.corr_idxs,
+                camera_intrinsics_i1=Cal3Bundler(),
+                camera_intrinsics_i2=Cal3Bundler(),
+                i2Ri1_initial=i2Ei1.rotation(),
+                i2Ui1_initial=i2Ei1.direction(),
+                i2Ti1_prior=None,
+            )
+        make_params.assert_called()
+        self.assertFalse(params.getDiagonalDamping())
 
         # Assert
         rotation_angular_error = comp_utils.compute_relative_rotation_angle(i2Ri1_optimized, i2Ei1.rotation())

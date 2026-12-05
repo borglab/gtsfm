@@ -24,6 +24,7 @@ NUM_KEYPOINTS_TO_SAMPLE_FOR_HASH = 10
 NUM_CORRESPONDENCES_TO_SAMPLE_FOR_HASH = 10
 
 CACHE_ROOT_PATH = Path(__file__).resolve().parent.parent / "cache"
+_CACHE_VERSION = 2
 
 logger = logger_utils.get_logger()
 
@@ -36,11 +37,11 @@ class TwoViewEstimatorCacher(TwoViewEstimator):
         self._verifier_key = self._two_view_estimator._verifier.__repr__()
 
     def __repr__(self) -> str:
-        return self._two_view_estimator.__repr__()
+        return f"TwoViewEstimatorCacher(v{_CACHE_VERSION}, {self._two_view_estimator!r})"
 
     def __get_cache_path(self, cache_key: str) -> Path:
         """Gets the file path to the cache bz2 file from the cache key."""
-        return CACHE_ROOT_PATH / "two_view_estimator" / "{}.pbz2".format(cache_key)
+        return CACHE_ROOT_PATH / "two_view_estimator" / f"v{_CACHE_VERSION}_{cache_key}.pbz2"
 
     def __generate_cache_key(
         self, keypoints_i1: Keypoints, keypoints_i2: Keypoints, putative_corr_idxs: np.ndarray
