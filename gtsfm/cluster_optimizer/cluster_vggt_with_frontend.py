@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Hashable, NamedTuple, Optional
 
+import gtsam
 import numpy as np
 import torch
 from dask.delayed import delayed
@@ -24,19 +25,20 @@ from gtsfm.cluster_optimizer.cluster_vggt import (
     _save_pre_ba_reconstruction_as_text,
     _save_reconstruction_as_text,
 )
+from gtsfm.cluster_optimizer.triangulated_leaf_ba import TriangulatedLeafBAOptions, run_triangulated_leaf_ba
 from gtsfm.common.gtsfm_data import GtsfmData
+from gtsfm.common.keypoints import Keypoints
 from gtsfm.common.sfm_track import SfmTrack2d
+from gtsfm.data_association.consistent_tracks_estimator import ConsistentTracksEstimator
 from gtsfm.frontend.correspondence_generator.correspondence_generator_base import CorrespondenceGeneratorBase
 from gtsfm.frontend.vggt_geometry_transformer import VggtGeometryTransformer
 from gtsfm.multi_view_optimizer import get_2d_tracks
 from gtsfm.products.visibility_graph import visibility_graph_keys
 from gtsfm.two_view_estimator import TwoViewEstimator
 from gtsfm.ui.gtsfm_process import UiMetadata
-from gtsfm.view_graph_estimator import view_graph_calibration
-import gtsam
-
 from gtsfm.utils import torch as torch_utils
 from gtsfm.utils.logger import get_logger
+from gtsfm.view_graph_estimator import view_graph_calibration
 
 logger = get_logger()
 
@@ -53,6 +55,29 @@ class VggtGeometryResult(NamedTuple):
 def _extract_v_corr_idxs(two_view_results) -> dict:
     """Pull verified correspondence index arrays out of two-view results."""
     return {ij: result.v_corr_idxs for ij, result in two_view_results.items()}
+
+
+TRACK_BUILDERS = ("dsf", "consistent")
+POINT_INITS = ("depth", "triangulate")
+
+
+def _build_2d_tracks(
+    correspondences: dict[tuple[int, int], np.ndarray], keypoints: list[Keypoints], track_builder: str
+) -> list[SfmTrack2d]:
+    """Build 2D tracks with the selected track builder.
+
+    Args:
+        correspondences: Verified keypoint index pairs per image pair.
+        keypoints: Keypoints per image.
+        track_builder: "dsf" (union-find that drops every component with two keypoints in one image) or
+            "consistent" (union-find that skips the conflicting unions instead; see ConsistentTracksEstimator).
+
+    Returns:
+        The 2D tracks.
+    """
+    if track_builder == "consistent":
+        return ConsistentTracksEstimator().run(correspondences, keypoints)
+    return get_2d_tracks(correspondences, keypoints)
 
 
 def _identity(x):
@@ -358,7 +383,20 @@ class ClusterVGGTWithFrontend(ClusterMVO):
         # from the geometry result, with the two scaled focals still separate.
         use_cal3_bundler: bool = False,
         use_multi_view_retriangulation: bool = False,
+        # 2D track builder: "dsf" or "consistent" (keeps the consistent part of components that DSF drops whole).
+        track_builder: str = "dsf",
+        # BA initialization: "depth" lifts track points from the model's depth maps and runs _run_cluster_ba;
+        # "triangulate" keeps only the model cameras and runs the two-round triangulated leaf BA
+        # (run_triangulated_leaf_ba), gated by triangulated_leaf_ba_options instead of the pre/post BA errors.
+        point_init: str = "depth",
+        triangulated_leaf_ba_options: TriangulatedLeafBAOptions | None = None,
     ) -> None:
+        if track_builder not in TRACK_BUILDERS:
+            raise ValueError(f"track_builder must be one of {TRACK_BUILDERS}, got {track_builder!r}.")
+        if point_init not in POINT_INITS:
+            raise ValueError(f"point_init must be one of {POINT_INITS}, got {point_init!r}.")
+        if point_init == "triangulate" and not run_per_cluster_ba:
+            raise ValueError("point_init='triangulate' runs the per-cluster BA; it needs run_per_cluster_ba=True.")
         super().__init__(
             correspondence_generator=correspondence_generator,
             two_view_estimator=two_view_estimator,
@@ -381,6 +419,9 @@ class ClusterVGGTWithFrontend(ClusterMVO):
         self._run_per_cluster_ba = run_per_cluster_ba
         self._use_cal3_bundler = use_cal3_bundler
         self._use_multi_view_retriangulation = use_multi_view_retriangulation
+        self._track_builder = track_builder
+        self._point_init = point_init
+        self._triangulated_leaf_ba_options = triangulated_leaf_ba_options or TriangulatedLeafBAOptions()
 
         self._weights_path = Path(weights_path) if weights_path is not None else None
         self._loader_kwargs, self._model_cache_key = _model_loading_plan(
@@ -402,6 +443,11 @@ class ClusterVGGTWithFrontend(ClusterMVO):
             f"clusterba={self._run_per_cluster_ba}",
             f"bundler={self._use_cal3_bundler}",
         ]
+        # Only non-default values are added, so existing cluster cache keys stay valid.
+        if self._track_builder != "dsf":
+            components.append(f"tracks={self._track_builder}")
+        if self._point_init != "depth":
+            components.append(f"point_init={self._point_init}, leaf_ba={self._triangulated_leaf_ba_options}")
         return "ClusterVGGTWithFrontend(\n  " + ",\n  ".join(components) + "\n)"
 
     @property
@@ -438,7 +484,7 @@ class ClusterVGGTWithFrontend(ClusterMVO):
                 for ij in context.visibility_graph
                 if ij in context.global_v_corr_idxs_dict
             }
-            tracks_2d = get_2d_tracks(cluster_v_corr, context.global_keypoints)
+            tracks_2d = _build_2d_tracks(cluster_v_corr, context.global_keypoints, self._track_builder)
             logger.info(
                 "♻️  [%s] Reusing global correspondences: %d/%d cluster edges → %d tracks (frontend skipped).",
                 context.label,
@@ -454,7 +500,9 @@ class ClusterVGGTWithFrontend(ClusterMVO):
             frontend_graphs = self._build_frontend_graphs(context)
             io_tasks, metrics = self._build_frontend_output_graphs(context, frontend_graphs)
             v_corr_idxs_graph = delayed(_extract_v_corr_idxs)(frontend_graphs.two_view_results)
-            tracks_2d_graph = delayed(get_2d_tracks)(v_corr_idxs_graph, frontend_graphs.padded_keypoints)
+            tracks_2d_graph = delayed(_build_2d_tracks)(
+                v_corr_idxs_graph, frontend_graphs.padded_keypoints, self._track_builder
+            )
             padded_keypoints_graph = frontend_graphs.padded_keypoints
 
         # VGGT geometry prediction → cameras + dense 3D points.
@@ -505,10 +553,14 @@ class ClusterVGGTWithFrontend(ClusterMVO):
                 use_cal3_bundler=self._use_cal3_bundler,
             )
 
-        # Build GtsfmData: lift 2D tracks to 3D using VGGT depth map.
+        # Build GtsfmData: lift 2D tracks to 3D using VGGT depth map. Triangulation uses the lifted points only for
+        # the low-angle depth gate's per-camera depth statistics, so without that gate it needs only the cameras.
+        lift_tracks = (
+            self._point_init == "depth" or self._triangulated_leaf_ba_options.low_angle_depth_gate_sigma is not None
+        )
         ba_input_graph = delayed(_build_gtsfm_data_from_vggt_depth)(
             vggt_result_graph,
-            tracks_2d_graph,
+            tracks_2d_graph if lift_tracks else [],
             image_shapes=image_shapes_graph,
             image_indices=global_indices,
             num_images=context.num_images,
@@ -518,18 +570,27 @@ class ClusterVGGTWithFrontend(ClusterMVO):
         )
 
         # Cluster-level BA.
-        ba_result_graph, pre_ba_result_graph = delayed(_run_cluster_ba, nout=2)(
-            ba_input_graph,
-            ba_options=self.ba_options,
-            pre_ba_max_reproj_error=self._pre_ba_max_reproj_error,
-            post_ba_max_reproj_error=self._post_ba_max_reproj_error,
-            drop_camera_with_no_track=self._drop_camera_with_no_track,
-            min_track_length=self._min_track_length,
-            cluster_label=context.label,
-            tracks_2d=tracks_2d_graph,
-            use_multi_view_retriangulation=self._use_multi_view_retriangulation,
-            run_bundle_adjustment=self._run_per_cluster_ba,
-        )
+        if self._point_init == "triangulate":
+            ba_result_graph, pre_ba_result_graph = delayed(run_triangulated_leaf_ba, nout=2)(
+                ba_input_graph,
+                tracks_2d_graph,
+                ba_options=self.ba_options,
+                options=self._triangulated_leaf_ba_options,
+                cluster_label=context.label,
+            )
+        else:
+            ba_result_graph, pre_ba_result_graph = delayed(_run_cluster_ba, nout=2)(
+                ba_input_graph,
+                ba_options=self.ba_options,
+                pre_ba_max_reproj_error=self._pre_ba_max_reproj_error,
+                post_ba_max_reproj_error=self._post_ba_max_reproj_error,
+                drop_camera_with_no_track=self._drop_camera_with_no_track,
+                min_track_length=self._min_track_length,
+                cluster_label=context.label,
+                tracks_2d=tracks_2d_graph,
+                use_multi_view_retriangulation=self._use_multi_view_retriangulation,
+                run_bundle_adjustment=self._run_per_cluster_ba,
+            )
 
         # SIFT/depth tracks have geometry and observations, but no RGB. Use the same
         # loader-resolution images as the frontend, after BA/retriangulation has

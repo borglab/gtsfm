@@ -180,3 +180,90 @@ def test_16gb_preset_only_changes_cluster_sizes():
     assert local.graph_partitioner.min_cameras_to_partition == 12
     local.graph_partitioner = base.graph_partitioner
     assert OmegaConf.to_container(local) == OmegaConf.to_container(base)
+
+
+def test_leaf_parity_config_instantiates_triangulated_leaf_ba():
+    """The leaf-parity config builds an optimizer with consistent tracks and the triangulated leaf BA."""
+    with hydra.initialize_config_module(config_module="gtsfm.configs", version_base=None):
+        cfg = hydra.compose(config_name="vggt_omega_sift_frontend_megaloc_leaf_parity")
+    leaf = cfg.cluster_optimizer.optimizer
+    assert leaf.track_builder == "consistent"
+    assert leaf.point_init == "triangulate"
+    ba_options = hydra.utils.instantiate(leaf.ba_options)
+    assert ba_options.cam_pose3_prior_noise_sigma == 1.0
+    assert ba_options.max_iterations == 20
+    assert not ba_options.use_karcher_mean_factor
+    options = hydra.utils.instantiate(leaf.triangulated_leaf_ba_options)
+    assert (options.triangulation_reproj_px, options.inter_round_reproj_px, options.post_ba_reproj_px) == (30, 4, 1)
+
+
+@pytest.mark.parametrize("gate_sigma", [3.0, None])
+def test_triangulate_point_init_routes_to_triangulated_leaf_ba(tmp_path, monkeypatch, gate_sigma):
+    """point_init='triangulate' passes the model scene and consistent tracks to the leaf BA.
+
+    The tracks are lifted with the model depth only when the low-angle depth gate needs depth statistics.
+    """
+    leaf_options = frontend.TriangulatedLeafBAOptions(low_angle_depth_gate_sigma=gate_sigma)
+    scene = GtsfmData(8)
+    for idx in (2, 7):
+        scene.add_camera(idx, PinholeCameraCal3Bundler(Pose3(), Cal3Bundler(10, 0, 0, 1, 1)))
+    context = SimpleNamespace(
+        visibility_graph={(2, 7)},
+        num_images=8,
+        global_v_corr_idxs_dict={(2, 7): np.array([[0, 0]])},
+        global_keypoints=["kps"],
+        loader=SimpleNamespace(image_filenames=lambda: [f"{i}.jpeg" for i in range(8)]),
+        output_paths=SimpleNamespace(results=tmp_path, metrics=tmp_path / "metrics"),
+        label="C",
+        one_view_data_dict={i: SimpleNamespace(camera_gt=None) for i in range(8)},
+        get_delayed_image_map=lambda: delayed(lambda: {})(),
+    )
+    optimizer = frontend.ClusterVGGTWithFrontend(
+        correspondence_generator=Mock(),
+        two_view_estimator=Mock(),
+        use_model_cache=False,
+        track_builder="consistent",
+        point_init="triangulate",
+        triangulated_leaf_ba_options=leaf_options,
+    )
+    tracks = ["track"]
+    built, leaf_ba = Mock(return_value=tracks), Mock(return_value=(scene, scene))
+    depth_tracks = []
+    monkeypatch.setattr(frontend.ConsistentTracksEstimator, "run", lambda self, corr, kps: built(corr, kps))
+    monkeypatch.setattr(frontend, "get_2d_tracks", Mock(side_effect=AssertionError("DSF used")))
+    monkeypatch.setattr(frontend, "_load_vggt_inputs", lambda *a, **kw: (None, None))
+    monkeypatch.setattr(frontend, "_get_image_shapes", lambda *_: {})
+    monkeypatch.setattr(frontend, "_run_vggt_geometry", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        frontend, "_build_gtsfm_data_from_vggt_depth", lambda _, t, **kw: depth_tracks.append(t) or scene
+    )
+    monkeypatch.setattr(frontend, "_run_cluster_ba", Mock(side_effect=AssertionError("depth BA used")))
+    monkeypatch.setattr(frontend, "run_triangulated_leaf_ba", leaf_ba)
+    monkeypatch.setattr(frontend, "_aggregate_vggt_metrics", lambda *a, **kw: None)
+    monkeypatch.setattr(frontend, "_save_reconstruction_as_text", lambda *a, **kw: None)
+    monkeypatch.setattr(frontend, "_save_pre_ba_reconstruction_as_text", lambda *a, **kw: None)
+    graph = optimizer.create_computation_graph(context)
+    dask.compute(graph.sfm_result, scheduler="synchronous")
+
+    built.assert_called_once()
+    assert depth_tracks == [tracks if gate_sigma is not None else []]
+    (ba_input, leaf_tracks), kwargs = leaf_ba.call_args
+    assert ba_input is scene and leaf_tracks == tracks
+    assert kwargs["options"] == leaf_options
+    assert "point_init=triangulate" in repr(optimizer) and "tracks=consistent" in repr(optimizer)
+
+
+def test_default_repr_is_unchanged_by_leaf_options():
+    """Default track builder and point init add nothing to the repr, so existing cluster caches stay valid."""
+    optimizer = frontend.ClusterVGGTWithFrontend(
+        correspondence_generator=Mock(), two_view_estimator=Mock(), use_model_cache=False
+    )
+    assert "tracks=" not in repr(optimizer) and "point_init" not in repr(optimizer)
+    with pytest.raises(ValueError):
+        frontend.ClusterVGGTWithFrontend(
+            correspondence_generator=Mock(),
+            two_view_estimator=Mock(),
+            use_model_cache=False,
+            point_init="triangulate",
+            run_per_cluster_ba=False,
+        )

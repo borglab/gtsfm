@@ -8,13 +8,20 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import dask
 import gtsam  # type: ignore
 import numpy as np
 from dask.delayed import Delayed
-from gtsam import BetweenFactorPose3, NonlinearFactorGraph, PriorFactorPoint3, PriorFactorPose3, Values  # type: ignore
+from gtsam import (  # type: ignore
+    BetweenFactorPose3,
+    NonlinearFactorGraph,
+    Pose3,
+    PriorFactorPoint3,
+    PriorFactorPose3,
+    Values,
+)
 from gtsam.noiseModel import Diagonal, Isotropic, Robust, mEstimator  # type: ignore
 from gtsam.symbol_shorthand import K, P, X  # type: ignore
 from numpy.typing import NDArray
@@ -69,9 +76,15 @@ class BundleAdjustmentOptions:
     use_calibration_prior: bool = False
     use_pose_prior_all_cameras: bool = False
     use_pose_prior_first_camera: bool = False
+    # Isotropic SE(3) sigma of the PriorFactorPose3 added when pose priors are enabled.
+    cam_pose3_prior_noise_sigma: float = 0.1
+    # KarcherMeanFactorPose3 on the camera rotations; redundant when every camera has a pose prior.
+    use_karcher_mean_factor: bool = True
     use_gnc: bool = False
     gnc_loss: Union[RobustBAMode, str] = RobustBAMode.GMC
     factor_weight_outlier_threshold: float = 0.0
+    # LM iteration cap; None keeps GTSAM's default.
+    max_iterations: Optional[int] = None
     min_track_length: int = 2
     calibration_prior_focal_sigma: float = 20.0
     calibration_prior_dist_sigma: float | Sequence[float] = 0.1
@@ -106,9 +119,12 @@ class BundleAdjustmentOptions:
             use_calibration_prior=self.use_calibration_prior,
             use_pose_prior_all_cameras=self.use_pose_prior_all_cameras,
             use_pose_prior_first_camera=self.use_pose_prior_first_camera,
+            cam_pose3_prior_noise_sigma=self.cam_pose3_prior_noise_sigma,
+            use_karcher_mean_factor=self.use_karcher_mean_factor,
             use_gnc=self.use_gnc,
             gnc_loss=self.gnc_loss,
             factor_weight_outlier_threshold=self.factor_weight_outlier_threshold,
+            max_iterations=self.max_iterations,
             min_track_length=self.min_track_length,
             calibration_prior_focal_sigma=self.calibration_prior_focal_sigma,
             calibration_prior_dist_sigma=self.calibration_prior_dist_sigma,
@@ -347,8 +363,20 @@ class BundleAdjustmentOptimizer:
         absolute_pose_priors: List[Optional[PosePrior]],
         initial_data: GtsfmData,
         cameras_to_model: List[int],
+        pose_prior_means: Optional[Mapping[int, Pose3]] = None,
     ) -> NonlinearFactorGraph:
-        """Generate prior factors (in the world frame) on pose variables."""
+        """Generate prior factors (in the world frame) on pose variables.
+
+        Args:
+            absolute_pose_priors: Unused placeholder for per-camera PosePrior objects.
+            initial_data: Reconstruction whose poses are the default prior means.
+            cameras_to_model: Camera indices that participate in this BA.
+            pose_prior_means: Optional prior means keyed by camera index, replacing the ``initial_data`` poses, so
+                that a later BA round can stay anchored to the poses the first round started from.
+
+        Returns:
+            Graph with the pose prior factors.
+        """
         graph = NonlinearFactorGraph()
 
         # TODO(Ayush): start using absolute prior factors.
@@ -361,10 +389,13 @@ class BundleAdjustmentOptimizer:
             for camera_idx in cameras_to_model:
                 camera_i = initial_data.get_camera(camera_idx)
                 assert camera_i is not None, f"Camera {camera_idx} in initial data is None"
+                prior_pose = camera_i.pose()
+                if pose_prior_means is not None and camera_idx in pose_prior_means:
+                    prior_pose = pose_prior_means[camera_idx]
                 graph.push_back(
                     PriorFactorPose3(
                         X(camera_idx),
-                        camera_i.pose(),
+                        prior_pose,
                         Isotropic.Sigma(CAM_POSE3_DOF, self._cam_pose3_prior_noise_sigma),
                     )
                 )
@@ -423,7 +454,11 @@ class BundleAdjustmentOptimizer:
         return graph
 
     def __construct_simple_factor_graph(
-        self, cameras_to_model: List[int], initial_data: GtsfmData, robust_noise_basin: float | None = None
+        self,
+        cameras_to_model: List[int],
+        initial_data: GtsfmData,
+        robust_noise_basin: float | None = None,
+        pose_prior_means: Optional[Mapping[int, Pose3]] = None,
     ) -> NonlinearFactorGraph:
         """Construct the factor graph with just reprojection factors and calibration priors."""
 
@@ -439,7 +474,12 @@ class BundleAdjustmentOptimizer:
         graph.push_back(reprojection_graph)
 
         graph.push_back(
-            self.__pose_priors(absolute_pose_priors=[], initial_data=initial_data, cameras_to_model=cameras_to_model)
+            self.__pose_priors(
+                absolute_pose_priors=[],
+                initial_data=initial_data,
+                cameras_to_model=cameras_to_model,
+                pose_prior_means=pose_prior_means,
+            )
         )
 
         if self._use_first_point_prior and initial_data.number_tracks() > 0:
@@ -583,9 +623,7 @@ class BundleAdjustmentOptimizer:
         else:
             raise ValueError(f"Unsupported GNC loss type for CUDA Sparse LM: {self._gnc_loss}.")
         gnc_params.setAllowNonNoiseModelFactors(True)
-        verbosity = (
-            gnc_params_cls.Verbosity.SUMMARY if self._print_summary else gnc_params_cls.Verbosity.SILENT
-        )
+        verbosity = gnc_params_cls.Verbosity.SUMMARY if self._print_summary else gnc_params_cls.Verbosity.SILENT
         gnc_params.setVerbosityGNC(verbosity)
         if self._optimizer_relative_cost_tol is not None:
             gnc_params.setRelativeCostTol(self._optimizer_relative_cost_tol)
@@ -628,9 +666,7 @@ class BundleAdjustmentOptimizer:
                         "use_cuda=True was requested, but GTSAM was not built with CUDA support "
                         "(gtsam.cuda is missing)."
                     )
-                logger.warning(
-                    "gtsam.cuda is not available; falling back to CPU LevenbergMarquardtOptimizer."
-                )
+                logger.warning("gtsam.cuda is not available; falling back to CPU LevenbergMarquardtOptimizer.")
             elif self._use_gnc:
                 has_cuda_gnc = hasattr(cuda, "GncSparseLMOptimizer") and hasattr(cuda, "GncSparseLMParams")
                 if has_cuda_gnc:
@@ -646,9 +682,7 @@ class BundleAdjustmentOptimizer:
                         "use_cuda=True with use_gnc=True requires gtsam.cuda.GncSparseLMOptimizer "
                         "(upgrade to a GTSAM develop build that includes CUDA GNC Python bindings)."
                     )
-                logger.warning(
-                    "gtsam.cuda.GncSparseLMOptimizer is unavailable; falling back to CPU GNC LM."
-                )
+                logger.warning("gtsam.cuda.GncSparseLMOptimizer is unavailable; falling back to CPU GNC LM.")
             else:
                 return self.__optimize_factor_graph_cuda(
                     cuda=cuda,
@@ -820,13 +854,18 @@ class BundleAdjustmentOptimizer:
         return filtered_data, gnc_valid_mask
 
     def run_simple_ba(
-        self, initial_data: GtsfmData, robust_noise_basin: float | None = None
+        self,
+        initial_data: GtsfmData,
+        robust_noise_basin: float | None = None,
+        pose_prior_means: Optional[Mapping[int, Pose3]] = None,
     ) -> Tuple[GtsfmData, float]:
         """Runs bundle adjustment and optionally filters the resulting tracks by reprojection error.
 
         Args:
             initial_data: Initialized cameras, tracks w/ their 3d landmark from triangulation.
             robust_noise_basin: Robust noise basin to use for the BA, not used if self._robust_ba_mode is NONE.
+            pose_prior_means: Optional pose prior means keyed by camera index (used with
+                ``use_pose_prior_all_cameras``); defaults to the poses in ``initial_data``.
 
         Results:
             Optimized camera poses, 3D point w/ tracks, and error metrics, aligned to GT (if provided).
@@ -840,7 +879,9 @@ class BundleAdjustmentOptimizer:
             self._min_tracks_per_camera,
             cameras_with_insufficient_tracks,
         )
-        graph = self.__construct_simple_factor_graph(cameras_to_model, initial_data, robust_noise_basin)
+        graph = self.__construct_simple_factor_graph(
+            cameras_to_model, initial_data, robust_noise_basin, pose_prior_means=pose_prior_means
+        )
         if len(cameras_with_insufficient_tracks) == len(initial_data.cameras()):
             logger.warning("Skipping bundle adjustment because all cameras are without tracks.")
             return initial_data, 0.0
@@ -1100,7 +1141,8 @@ class BundleAdjustmentOptimizer:
                 logger.info(
                     "[Retri] Multi-view retriangulation on %d 2D tracks "
                     "(min_track_len=%d, reproj_error_thresh=%.1fpx)",
-                    len(tracks_2d), self._mv_retri_min_track_length,
+                    len(tracks_2d),
+                    self._mv_retri_min_track_length,
                     self._mv_retri_reproj_error_thresh,
                 )
                 retri_data = point3d_initializer.multi_view_retriangulate_from_2d_tracks(
@@ -1119,7 +1161,8 @@ class BundleAdjustmentOptimizer:
                     )
                     logger.info(
                         "[Retri] Stage complete: %d tracks, %.1fs",
-                        filtered_result.number_tracks(), time.time() - retri_start,
+                        filtered_result.number_tracks(),
+                        time.time() - retri_start,
                     )
                 step_times.append(time.time() - retri_start)
 
