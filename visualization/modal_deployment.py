@@ -217,6 +217,7 @@ class ModalDeploymentManager:
 
     def _run(self, deployment: ModalDeployment, source_root: Path) -> None:
         env = os.environ.copy()
+        env.setdefault("MODAL_IMAGE_BUILDER_VERSION", "2026.10")
         env.update(
             {
                 "MODAL_TOKEN_ID": deployment.token_id,

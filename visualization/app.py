@@ -228,7 +228,7 @@ async def _discover_modal_endpoint(token_id: str, token_secret: str) -> dict[str
     client = None
     try:
         client = await _Client.from_credentials(token_id, token_secret)
-        response = await client.stub.AppList(api_pb2.AppListRequest(environment_name=""))
+        response = await client._stub.AppList(api_pb2.AppListRequest(environment_name=""))
         candidates: list[tuple[int, str, str, str]] = []
         live_states = {
             api_pb2.APP_STATE_DEPLOYED,
@@ -241,7 +241,7 @@ async def _discover_modal_endpoint(token_id: str, token_secret: str) -> dict[str
             app_text = f"{deployed_app.name} {deployed_app.description}".lower()
             if "gtsfm" not in app_text or deployed_app.state not in live_states:
                 continue
-            layout = await client.stub.AppGetLayout(api_pb2.AppGetLayoutRequest(app_id=deployed_app.app_id))
+            layout = await client._stub.AppGetLayout(api_pb2.AppGetLayoutRequest(app_id=deployed_app.app_id))
             for item in layout.app_layout.objects:
                 if not item.HasField("function_handle_metadata"):
                     continue
@@ -270,7 +270,7 @@ async def _discover_modal_endpoint(token_id: str, token_secret: str) -> dict[str
         raise ValueError("Unable to reach Modal while discovering the endpoint.") from exc
     finally:
         if client is not None:
-            await client._close()
+            await client.close()
 
 
 def _find_splats_file(scene_dir: Path, base_dir: Path) -> Path | None:
