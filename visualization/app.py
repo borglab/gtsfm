@@ -270,9 +270,7 @@ async def _discover_modal_endpoint(token_id: str, token_secret: str) -> dict[str
         raise ValueError("Unable to reach Modal while discovering the endpoint.") from exc
     finally:
         if client is not None:
-            close_client = getattr(client, "close", None) or getattr(client, "_close", None)
-            if close_client is not None:
-                await close_client()
+            await client.close()
 
 
 def _find_splats_file(scene_dir: Path, base_dir: Path) -> Path | None:
