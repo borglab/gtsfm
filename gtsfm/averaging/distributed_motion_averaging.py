@@ -101,12 +101,14 @@ class _Block(NamedTuple):
 def _optimize_blocks(
     residual: Callable[[], np.ndarray],
     blocks: list[_Block],
+    robust_scale: float | None = None,
 ) -> None:
     """Update parameters in place with a sparse least-squares solve.
 
     Args:
         residual: Function returning current residuals of shape (num_rows, 3).
         blocks: Parameter arrays, free row indices, and residual-row dependencies.
+        robust_scale: When set, down-weight residuals larger than this value with a soft-L1 loss.
     """
     active = []
     sparse_rows = []
@@ -161,6 +163,8 @@ def _optimize_blocks(
         initial,
         jac_sparsity=jacobian,
         bounds=(lower_bounds, np.inf),
+        loss="linear" if robust_scale is None else "soft_l1",
+        f_scale=1.0 if robust_scale is None else robust_scale,
         max_nfev=100,
         ftol=1e-6,
         xtol=1e-6,
@@ -173,7 +177,11 @@ def _optimize_blocks(
 
 
 def average_motions(
-    state: MotionState, rotations: RelativeRotations, displacements: RelativeDisplacements, max_rounds: int = 8
+    state: MotionState,
+    rotations: RelativeRotations,
+    displacements: RelativeDisplacements,
+    max_rounds: int = 8,
+    rotation_robust_scale: float | None = 0.1,
 ) -> dict[str, list[float]]:
     """Alternate local and separator-only rotation, then translation solves.
 
@@ -182,6 +190,8 @@ def average_motions(
         rotations: Camera-to-camera rotation measurements from local reconstructions.
         displacements: Scale-bearing position measurements from local reconstructions.
         max_rounds: Maximum rounds per phase. Stop after under 1% RMS improvement.
+        rotation_robust_scale: Angular residual, in radians, above which rotation measurements are down-weighted.
+            Local reconstructions of repetitive scenes contain gross relative-rotation outliers.
 
     Returns:
         Rotation and translation residual RMS before and after each round.
@@ -219,6 +229,7 @@ def average_motions(
             _optimize_blocks(
                 rotation_residual,
                 [_Block(state.camera_rotation, local, rotation_cameras)],
+                rotation_robust_scale,
             )
         free_transforms = partitions[1:]
         _optimize_blocks(
@@ -227,6 +238,7 @@ def average_motions(
                 _Block(state.camera_rotation, boundary_cameras[1:], rotation_cameras),
                 _Block(state.partition_rotation, free_transforms, rotation_partitions),
             ],
+            rotation_robust_scale,
         )
         rotation_trace.append(float(np.sqrt(np.mean(rotation_residual() ** 2))))
         if rotation_trace[-1] >= 0.99 * rotation_trace[-2]:
