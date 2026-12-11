@@ -429,15 +429,12 @@ class GtsfmRunner:
         return config
 
     @classmethod
-    def _cluster_config_target(cls, cluster_config: str | None) -> str:
-        if not str(cluster_config or "").strip():
-            return ""
-        config = cls._load_cluster_config(str(cluster_config))
-        return str(config.get("_target_") or "").strip()
-
-    @classmethod
     def _cluster_config_is_local(cls, cluster_config: str | None) -> bool:
-        return cls._cluster_config_target(cluster_config) in _LOCAL_CLUSTER_TARGETS
+        """Return whether the cluster YAML selects a native local Dask cluster."""
+        if not str(cluster_config or "").strip():
+            return False
+        config = cls._load_cluster_config(str(cluster_config))
+        return str(config.get("_target_") or "").strip() in _LOCAL_CLUSTER_TARGETS
 
     def setup_ssh_cluster_with_retries(self):
         """Sets up SSH Cluster allowing multiple retries upon connection failures."""
