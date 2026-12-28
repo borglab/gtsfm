@@ -75,7 +75,7 @@ class TestTwoViewEstimatorCacher(unittest.TestCase):
         generate_hash_for_numpy_array_mock.assert_called()
 
         # Assert that read function was called once and write function was called once.
-        cache_path = ROOT_PATH / "cache" / "two_view_estimator" / f"{verifier_key}_numpy_key.pbz2"
+        cache_path = ROOT_PATH / "cache" / "two_view_estimator" / f"v2_{verifier_key}_numpy_key.pbz2"
         read_mock.assert_called_once_with(cache_path)
         write_mock.assert_called_once()
 
@@ -124,7 +124,7 @@ class TestTwoViewEstimatorCacher(unittest.TestCase):
         generate_hash_for_numpy_array_mock.assert_called()
 
         # Assert that the read function was called once.
-        cache_path = ROOT_PATH / "cache" / "two_view_estimator" / f"{verifier_key}_numpy_key.pbz2"
+        cache_path = ROOT_PATH / "cache" / "two_view_estimator" / f"v2_{verifier_key}_numpy_key.pbz2"
         read_mock.assert_called_once_with(cache_path)
 
         # Assert that the write function was not called (as cache is mocked to already exist).
