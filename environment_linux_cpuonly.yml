@@ -6,25 +6,28 @@ dependencies:
   - python=3.12
   - pip
   - python-dotenv
+  - filelock>=4.2.1
   # formatting and dev environment
   - black
   - coverage
   - mypy
-  - pylint
+  - pylint>=4.0.9
   - pytest
   - pytest-cov
   - flake8
   - isort
   # dask and related
   - asyncssh
-  - dask=2025.9.1
-  - distributed=2025.9.1
+  - dask=2026.7.1
+  - distributed=2026.7.1
+  - bokeh=3.8.2
+  - tornado=6.6.2
   - lz4=4.4.4
-  - msgpack-python=1.1.1
+  - msgpack-python=1.2.3
   - python-graphviz
   - toolz =1.1.0
   # core functionality and APIs
-  - hydra-core
+  - hydra-core>=1.3.8
   - matplotlib>=3.5
   - networkx
   - nodejs
@@ -61,8 +64,6 @@ dependencies:
       - trimesh[easy]
       - gtsam==4.3.0
       - pydot
-      - bokeh==3.7.* # Dask 2025.9.1 reporting compatibility; keep in sync with pyproject.toml.
-      - tornado==6.5.9 # Match uv; this version is not available on conda-forge.
       - roma
       - tqdm
       - einops
