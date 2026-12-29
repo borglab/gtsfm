@@ -40,7 +40,8 @@ logger = logger_utils.get_logger()
 
 DEFAULT_OUTPUT_ROOT = Path(__file__).resolve().parent.parent
 _LOCAL_CLUSTER_TARGETS = {"distributed.LocalCluster", "dask.distributed.LocalCluster"}
-_SSH_CLUSTER_TARGETS = {"distributed.SSHCluster", "dask.distributed.SSHCluster"}
+_TUNNELED_SSH_TARGET = "gtsfm.utils.ssh_cluster.TunneledSSHCluster"
+_SSH_CLUSTER_TARGETS = {"distributed.SSHCluster", "dask.distributed.SSHCluster", _TUNNELED_SSH_TARGET}
 
 if TYPE_CHECKING:
     from gtsfm.scene_optimizer import SceneOptimizer
@@ -72,11 +73,13 @@ class GtsfmRunner:
     def __init__(self, override_args=None) -> None:
         argparser: argparse.ArgumentParser = self.construct_argparser()
         self.parsed_args, self._hydra_cli_overrides = argparser.parse_known_args(args=override_args)
-        # ``dask_tmpdir`` is a legacy manual-cluster setting. A local Hydra
-        # constructor YAML is authoritative for its worker ``local_directory``
-        # and must not be merged with this form field.
+        # Native constructors own local_directory. Only manual and legacy clusters
+        # inherit this scratch setting, which SSH must be able to JSON-serialize.
         if self.parsed_args.dask_tmpdir:
-            dask_config.set({"temporary_directory": DEFAULT_OUTPUT_ROOT / self.parsed_args.dask_tmpdir})
+            config_path = self.parsed_args.cluster_config
+            if not config_path or not self._load_cluster_config(config_path).get("_target_"):
+                scratch = DEFAULT_OUTPUT_ROOT / self.parsed_args.dask_tmpdir
+                dask_config.set({"temporary_directory": str(scratch)})
 
         # Configure the logging system
         log_level = getattr(logging, self.parsed_args.log.upper(), None)
@@ -560,7 +563,10 @@ class GtsfmRunner:
                 cluster = instantiate(config, _convert_="all")
                 client = None
                 try:
-                    client = Client(cluster)
+                    # Remote loopback worker addresses are only reachable through the scheduler.
+                    client = (
+                        Client(cluster, direct_to_workers=False) if target == _TUNNELED_SSH_TARGET else Client(cluster)
+                    )
                     if target in _SSH_CLUSTER_TARGETS:
                         client.wait_for_workers(1, timeout=60)
                         self._io_worker = next(iter(client.scheduler_info()["workers"]))

@@ -53,7 +53,7 @@ def _serve(host: str, port: int, results: Path, open_browser: bool, initial_view
 
     from visualization.app import create_app
 
-    app = create_app(results.resolve())
+    app = create_app(results)
     url_host = "127.0.0.1" if host in {"0.0.0.0", "::"} else host
     url = f"http://{url_host}:{port}/?view={initial_view}"
     if open_browser:

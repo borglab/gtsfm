@@ -7,7 +7,7 @@ computing environment. It handles:
 - SSH tunnel establishment for Dask scheduler and worker communication
 - PostgreSQL database tunneling for distributed database access
 - Dask scheduler and worker process management
-- Port conflict resolution and cleanup
+- Port conflict detection and cleanup
 - Process lifecycle management with proper cleanup on exit
 
 The module is designed to work with YAML configuration files that specify cluster
@@ -20,7 +20,6 @@ import atexit
 import json
 import os
 import shlex
-import signal
 import socket
 import subprocess
 import sys
@@ -105,59 +104,6 @@ class SSHTunnelManager:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             return s.connect_ex(("localhost", port)) == 0
 
-    def kill_process_on_port(self, port: int) -> bool:
-        """Terminate any process currently using the specified port.
-
-        Uses `lsof` to identify processes using the port and sends SIGTERM to terminate them.
-
-        Args:
-            port: Port number to free up
-
-        Returns:
-            True if processes were successfully terminated or no processes found,
-            False if termination failed
-        """
-        try:
-            result = subprocess.run(["lsof", "-i", f":{port}", "-t"], capture_output=True, text=True)
-            pids = result.stdout.strip().split("\n")
-
-            if not pids or (len(pids) == 1 and not pids[0]):
-                return True  # No processes found
-
-            for pid in pids:
-                if pid:
-                    logger.info(f"Killing process {pid} using port {port}")
-                    try:
-                        os.kill(int(pid), signal.SIGTERM)
-                    except ProcessLookupError:
-                        continue
-
-            max_wait = 10  # seconds
-            for i in range(max_wait):
-                time.sleep(1)
-                if not self.check_port_in_use(port):
-                    logger.info(f"Port {port} successfully freed after {i + 1} seconds")
-                    return True
-
-            # If still in use, try SIGKILL
-            logger.warning(f"Port {port} still in use after SIGTERM, trying SIGKILL...")
-            result = subprocess.run(["lsof", "-i", f":{port}", "-t"], capture_output=True, text=True)
-            pids = result.stdout.strip().split("\n")
-            for pid in pids:
-                if pid:
-                    try:
-                        os.kill(int(pid), signal.SIGKILL)
-                    except ProcessLookupError:
-                        continue
-
-            # Final check
-            time.sleep(2)
-            return not self.check_port_in_use(port)
-
-        except Exception as e:
-            logger.error(f"Error killing process on port {port}: {e}")
-            return False
-
     def cleanup(self) -> None:
         """
         Terminate all started processes.
@@ -199,22 +145,19 @@ class SSHTunnelManager:
             None
 
         Raises:
-            RuntimeError: If any required ports cannot be freed or SSH tunnel creation fails
+            RuntimeError: If any required ports are in use or SSH tunnel creation fails
         """
         username = self.config["username"]
         scheduler_port = self.config["scheduler"]["port"]
         workers = self.config["workers"]  # Now a dict {hostname: port}
         db_port = str(self.config["database"]["port"])
 
-        # Free up ports if needed
+        # Never terminate unrelated services, including other running GTSFM jobs.
         ports_to_check = [scheduler_port, self.config["scheduler"]["dashboard"]] + list(workers.values())
 
         for port in ports_to_check:
             if self.check_port_in_use(port):
-                logger.info(f"Port {port} is in use. Attempting to free it...")
-                if not self.kill_process_on_port(port):
-                    raise RuntimeError(f"Failed to free port {port}")
-                time.sleep(3)
+                raise RuntimeError(f"Port {port} is in use. Choose an unused port in the tunnel configuration.")
 
         # Establish SSH tunnels for each worker
         for hostname, worker_port in workers.items():
@@ -224,6 +167,8 @@ class SSHTunnelManager:
             ssh_tunnel_cmd = [
                 "ssh",
                 "-N",
+                "-o",
+                "BatchMode=yes",
                 "-o",
                 "ExitOnForwardFailure=yes",
                 "-R",
@@ -336,7 +281,7 @@ class SSHTunnelManager:
                 "0",
             ]
             # SSH passes the command through the remote shell, even with a local argv list.
-            remote_cmd = ["ssh", "-tt", "--", server_address, "exec " + shlex.join(worker_cmd)]
+            remote_cmd = ["ssh", "-o", "BatchMode=yes", "-tt", "--", server_address, "exec " + shlex.join(worker_cmd)]
             dask_worker_proc = subprocess.Popen(remote_cmd)
             self.processes.append(dask_worker_proc)
             worker_processes.append(dask_worker_proc)

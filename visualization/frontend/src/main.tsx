@@ -1692,7 +1692,7 @@ function RunForm({ onPreparing, reuse, schema, hardware, samples, samplesLoading
           <TextField label="Scheduler host" value={form.dask_scheduler_host} onChange={(value) => set("dask_scheduler_host", value)} placeholder="First worker host" />
           <TextField label="Scheduler port" type="number" min="0" max="65535" value={form.dask_scheduler_port} onChange={(value) => set("dask_scheduler_port", value)} placeholder="0 = automatic" />
           <TextField label="Worker Python" value={form.dask_worker_python} onChange={(value) => set("dask_worker_python", value)} placeholder="Same Python path as the runner" />
-          <p className="field-help">Leave worker hosts empty to compute on the selected machine. With hosts set, native Dask SSHCluster starts the scheduler and workers from that machine using its SSH configuration. Nodes need the same GTSFM environment and shared input paths. Workers and memory above apply per host.</p>
+          <p className="field-help">Leave worker hosts empty to run locally. Use the same SSH alias for the scheduler and workers to tunnel Dask and its dashboard automatically. Different hosts require direct Dask connectivity. Enter the remote Python path and use shared input and output paths. Workers and memory apply per host.</p>
         </>}
       </Collapsible.Content>
     </Collapsible.Root>

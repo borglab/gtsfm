@@ -7,64 +7,139 @@ absolute paths to the original machine.
 
 ## Falcon and other SSH workers
 
-Use Dask's [SSHCluster](https://docs.dask.org/en/stable/setup/ssh.html) for
-machines that can reach one another over the network. The examples assume
-`falcon` runs the scheduler and one worker, and `worker2` runs another worker.
-Replace the example hosts and paths with your own.
+### One remote machine through SSH
 
-1. On each machine, initialize submodules and run `uv sync --locked --python 3.12`.
-   Keep inputs, outputs and required checkpoints accessible at the same absolute
-   paths. Use shared storage or stage local copies before starting workers.
-2. From the machine launching GTSFM, verify SSH host keys and non-interactive
-   key-based login to every host, including Falcon itself if launching there.
-   Verify the interpreter independently of shell startup files.
+Use this arrangement when you can SSH to Falcon but cannot connect to its
+Dask ports. Studio runs the controller on your Mac. Falcon runs the scheduler
+and all workers. Dask binds to remote loopback and GTSFM forwards scheduler
+traffic and the dashboard over SSH. The client sends data through the
+scheduler because worker loopback addresses are local to Falcon.
 
-   ```bash
-   for host in falcon worker2; do
-     ssh "$host" 'cd /srv/gtsfm && git rev-parse HEAD && .venv/bin/python -c "import sys, gtsfm, distributed; print(sys.executable, gtsfm.__file__, distributed.__version__)"'
-   done
-   ```
-
-3. Save the following as `falcon.yaml` on the launch machine. Dask uses the first
-   host for the scheduler and every subsequent entry for a worker host.
-   `remote_python` selects the remote uv interpreter. If paths differ, supply a
-   list of absolute interpreter paths in the same order and length as `hosts`.
-
-   ```yaml
-   _target_: distributed.SSHCluster
-   hosts: [falcon, falcon, worker2]
-   remote_python: /srv/gtsfm/.venv/bin/python
-   worker_options:
-     n_workers: 1
-     nthreads: 2
-     memory_limit: 8GiB
-   scheduler_options:
-     dashboard_address: "127.0.0.1:8787"
-   ```
-
-4. From the checkout, try the bundled SIFT example. Use an absolute dataset path
-   available on all nodes. In Studio, select the same YAML under **Cluster config**
-   or fill in the [SSH worker fields](../setup/studio-execution.md#local-persistence-and-native-dask-workers).
+1. Run `uv sync --locked --python 3.12` in both recursive checkouts. Verify the
+   host key and non-interactive login. Replace `/srv/gtsfm` with Falcon's
+   checkout path. Copy the absolute interpreter path printed below.
 
    ```bash
-   uv run gtsfm execute -- --cluster_config "$PWD/falcon.yaml" \
-     --dataset_dir /srv/gtsfm/tests/data/set1_lund_door --loader olsson \
-     --config_name unified --correspondence_generator_config_name sift_brute_force \
-     --retriever_config_name sequential --max_frame_lookahead 3 \
-     --max_resolution 640 image_pairs_generator.global_descriptor=null
+   ssh -o BatchMode=yes falcon 'cd /srv/gtsfm && git rev-parse HEAD && .venv/bin/python -c "import sys, gtsfm, distributed; print(sys.executable, gtsfm.__file__, distributed.__version__)"'
    ```
 
-While the job runs, forward the scheduler's dashboard from your workstation
-with `ssh -N -L 8787:127.0.0.1:8787 falcon`. Open
-[the dashboard](http://127.0.0.1:8787/status) and check that both workers
-registered. Look in `dask_reports/` for the HTML reports after completion.
+2. Use shared storage with identical absolute input and output paths on both
+   machines. For a small test without shared storage, stage the bundled Lund
+   Door dataset in a unique directory. Run these commands on the Mac from the
+   checkout. Keep the printed path for the next steps.
+
+   ```bash
+   run_dir=$(mktemp -d /tmp/gtsfm-lund.XXXXXXXX)
+   echo "$run_dir"
+   ssh falcon "mkdir -m 700 '$run_dir'"
+   cp -R tests/data/set1_lund_door "$run_dir/dataset"
+   scp -r "$run_dir/dataset" "falcon:$run_dir/"
+   uv run gtsfm run --results "$run_dir/results"
+   ```
+
+3. In [Studio](../setup/studio-execution.md#local-persistence-and-native-dask-workers),
+   select local execution and enter the printed path followed by `/dataset`.
+   Type the shared spelling, including `/tmp` on macOS. A file picker may
+   expand it to `/private/tmp`, which Linux generally lacks. Use the same rule
+   for a separate images directory and any loader files. Put required model
+   checkpoints in each checkout before running models that need them.
+
+   | Studio field | Value |
+   | --- | --- |
+   | SSH worker hosts and Scheduler host | `falcon` in both fields |
+   | Worker Python | Falcon's absolute `.venv/bin/python` path |
+   | Workers, threads per worker, memory | `1`, `2`, `8GiB` |
+   | Scheduler port and Dashboard port | `0` and `127.0.0.1:0` |
+   | Dask temp folder | Optional writable directory on Falcon |
+   | Cluster config (YAML) | Leave empty when using the SSH fields |
+   | Device, loader, model | CPU, `olsson`, `unified` |
+   | Image retriever, Frame lookahead | `sequential`, `3` |
+   | Correspondence, maximum resolution | `sift_brute_force`, `640` |
+   | Expert Hydra overrides | `image_pairs_generator.global_descriptor=null` |
+
+4. Start the run. Check **Dask live** for a registered worker and use **Open
+   dashboard** while the job runs. GTSFM allocates free local ports
+   independently of the remote ports and closes both forwards with the cluster.
+   Check `dask_reports/` in the launch directory for HTML reports. Expect 12
+   cameras and about 6,141 tracks after bundle adjustment. The retriangulated
+   export can contain additional tracks.
+
+5. **Staged copies only** — SSH forwards traffic, while each host writes its
+   own files. The worker writes `results/ba_output` and the controller writes
+   `results/merged_retriangulated`. After completion, run the following in a
+   second Mac shell with `run_dir` set to the printed directory. This adds
+   worker files to Studio without replacing local files. Refresh the results.
+
+   ```bash
+   rsync -rt --ignore-existing "falcon:$run_dir/results/runs/" "$run_dir/results/runs/"
+   ```
+
+### Tunnel configuration for the CLI
+
+Save this as `falcon.yaml` on the Mac. The first host is the scheduler. Each
+following entry starts a group of workers on that same host. Use this file
+with the CLI or Studio's expert **Cluster config** field with SSH worker hosts
+cleared. Substitute Falcon's interpreter path.
+
+```yaml
+_target_: gtsfm.utils.ssh_cluster.TunneledSSHCluster
+hosts: [falcon, falcon]
+remote_python: /srv/gtsfm/.venv/bin/python
+worker_options:
+  n_workers: 1
+  nthreads: 2
+  memory_limit: 8GiB
+scheduler_options:
+  port: 0
+  dashboard_address: "127.0.0.1:0"
+```
+
+Run the same reconstruction from the checkout using the shared or staged
+directory. For staged copies, collect the worker files from the matching
+`cli` directory after completion.
+
+```bash
+uv run gtsfm execute -- --cluster_config "$PWD/falcon.yaml" \
+  --dataset_dir "$run_dir/dataset" --output_root "$run_dir/cli" --loader olsson \
+  --config_name unified --correspondence_generator_config_name sift_brute_force \
+  --retriever_config_name sequential --max_frame_lookahead 3 \
+  --max_resolution 640 image_pairs_generator.global_descriptor=null
+```
+
+### Direct networking and multiple machines
+
+Studio uses [Dask SSHCluster](https://docs.dask.org/en/stable/setup/ssh.html)
+when the scheduler and worker entries use different host names. Use one SSH
+alias consistently to select tunneling on a single machine. To request direct
+networking explicitly, use this expert YAML. Verify SSH access to each host,
+shared paths, and direct Dask connectivity between client, scheduler and
+workers. For different interpreter paths, provide a list in host order.
+
+```yaml
+_target_: distributed.SSHCluster
+hosts: [falcon, falcon, worker2]
+remote_python: /srv/gtsfm/.venv/bin/python
+worker_options:
+  n_workers: 1
+  nthreads: 2
+  memory_limit: 8GiB
+scheduler_options:
+  dashboard_address: "127.0.0.1:8787"
+```
+
+For this direct configuration, `ssh -N -L 8787:127.0.0.1:8787 falcon` exposes
+[the dashboard](http://127.0.0.1:8787/status) locally. If SSH succeeds but
+the client times out reaching the scheduler address in the log, check Dask
+network reachability separately. Dashboard forwarding covers only HTTP.
+Use the single-machine tunnel above if only SSH is available.
 
 ### PostgreSQL tunnel demo
 
 The separate database demo runs a scheduler on the launch machine and forwards
 ports to workers over SSH. It uses the same uv checkout. Set the variables in
 [.env.example](../../.env.example) in a local, untracked `.env` and choose unused
-ports for the scheduler, dashboard and workers. Use a disposable database because
+ports for the scheduler, dashboard and workers. The launcher stops on port
+conflicts and leaves existing jobs running. Use a disposable database because
 the demo recreates the `squared_numbers` table. Set `GTSFM_REMOTE_PYTHON` to
 the absolute remote `.venv/bin/python` if it differs from the local path. This
 overrides `remote_python` in the [tunnel configuration](../../gtsfm/configs/local_scheduler_postgres_remote_cluster.yaml).

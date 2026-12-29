@@ -71,3 +71,24 @@ def test_demo_uses_shared_launcher(monkeypatch: pytest.MonkeyPatch) -> None:
 
     run.assert_called_once_with({}, 8788, 1)
     manager.cleanup.assert_called_once_with()
+
+
+def test_busy_port_preserves_existing_service() -> None:
+    """Refuse to start the demo if another job already owns the worker port."""
+    manager = SSHTunnelManager(
+        {
+            "username": "tester",
+            "scheduler": {"port": 8786, "dashboard": 8787},
+            "workers": {"falcon": 9001},
+            "database": {"port": 5432},
+        }
+    )
+    with (
+        patch.object(manager, "check_port_in_use", side_effect=lambda port: port == 9001),
+        patch("gtsfm.utils.ssh_tunneling.subprocess.Popen") as launch,
+        patch("os.kill") as kill,
+        pytest.raises(RuntimeError, match="9001 is in use"),
+    ):
+        manager.setup_ssh_tunnels()
+    launch.assert_not_called()
+    kill.assert_not_called()

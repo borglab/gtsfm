@@ -87,11 +87,11 @@ native Modal profile. Saved local and Modal configurations from earlier drafts
 remain readable. Legacy Ray presets stay on disk and are hidden in Studio.
 
 For additional SSH workers, enter **SSH worker hosts**, **Scheduler host**,
-**Worker Python** and the worker device. Studio produces the native
-`distributed.SSHCluster` constructor. Nodes need compatible software and shared
-input paths; the control machine owns worker SSH authentication. This is not a
-Slurm/PBS allocation. The optional expert YAML field remains available; normal
-saved UI settings do not require authoring YAML or entering a configuration path.
+**Worker Python** and the worker device. Using the same SSH alias for the
+scheduler and all workers automatically tunnels the scheduler and dashboard.
+Different hosts use direct Dask networking. Use the remote uv interpreter path
+and shared input and output paths. The Dask temp folder is worker-local.
+The optional expert YAML field can replace the SSH fields.
 
 See [native Dask configuration](dask-configuration.md) and the [Falcon setup](../deployment/CLUSTER.md#falcon-and-other-ssh-workers).
 
