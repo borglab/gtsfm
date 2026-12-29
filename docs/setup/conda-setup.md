@@ -36,7 +36,7 @@ conda activate gtsfm-v1
 
 If you already have a compatible environment, activate it instead. Use `python --version` to check that it runs Python 3.12.x. Keep the environment activated for the commands below, and activate it again in new terminals.
 
-The commands below use `pyproject.toml`. The [Linux YAML recipes](#linux-yaml-recipes) provide an alternative for running directly from the checkout.
+The commands below use `pyproject.toml`. The [macOS YAML recipe](#macos-yaml-recipe) and [Linux YAML recipes](#linux-yaml-recipes) provide alternatives for running directly from the checkout.
 
 ### Select PyTorch
 
@@ -112,6 +112,23 @@ gtsfm execute -- --dataset_dir /path/to/data --config_name vggt --loader olsson
 ```
 
 Use this CLI in the active Conda environment. The repository `./run` wrapper automatically invokes uv if it is installed, which can select a different environment. See the [usage guide](../../README.md#usage-guide-running-3d-reconstruction) for reconstruction options and model-weight setup.
+
+## macOS YAML recipe
+
+On Apple Silicon, initialize the submodules as described above, then run these commands from the repository root. Use `-n` with `conda env create` to choose a different name if `gtsfm-v1` already exists.
+
+```bash
+conda env create -f environment_mac.yml
+conda activate gtsfm-v1
+python -m pip check
+python -c "import open3d; print(open3d.__version__)"
+python -m gtsfm.cli hardware
+python -m gtsfm.cli run
+```
+
+The recipe installs Open3D 0.20.0 from PyPI to avoid a native library conflict between the conda-forge Open3D package and Embree's TBB dependency. The import check verifies that Open3D can load its native libraries.
+
+The YAML installs the dependencies for running GTSFM directly from the checkout. Use `python -m gtsfm.cli` from the repository root. The recipe includes PyTorch and torchvision.
 
 ## Linux YAML recipes
 

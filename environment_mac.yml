@@ -33,9 +33,7 @@ dependencies:
   - networkx
   - nodejs
   - numpy=2.2.6
-  - open3d
   - ipywidgets>=8.0.4
-  - configargparse  # Required by the conda-forge Open3D package.
   - pandas=2.3.3
   - pillow>=12.3.0
   - scikit-learn
@@ -54,6 +52,8 @@ dependencies:
   - parameterized
   - wget
   - pip:
+      # The PyPI wheel avoids the conda-forge Open3D/Embree TBB conflict on Apple Silicon.
+      - open3d==0.20.0
       - torch==2.5.1
       - torchvision==0.20.1
       - kornia>=0.7.3 # Resolve alongside pip's PyTorch instead of pulling a second Conda installation.
