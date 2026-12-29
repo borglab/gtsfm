@@ -3,15 +3,7 @@
 # Usage: ./run [arguments...]
 # Example: ./run --config_name sift_front_end.yaml --loader olsson --dataset_dir /path/to/data
 
-# Detect if uv is available, use it; otherwise fall back to python
-if command -v uv &> /dev/null; then
-  PYTHON_CMD=(uv run python)  
-else
-  PYTHON_CMD=(python)
-fi
-
 if [ "$#" -eq 0 ]; then
-  exec "${PYTHON_CMD[@]}" gtsfm/runner.py --help
-else
-  exec "${PYTHON_CMD[@]}" gtsfm/runner.py "$@"
+  set -- --help
 fi
+exec uv run --locked gtsfm execute -- "$@"

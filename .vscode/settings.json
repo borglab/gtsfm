@@ -167,7 +167,6 @@
         "megaloc",
         "meshgrid",
         "MFAS",
-        "micromamba",
         "mobilebrick",
         "Monasse",
         "Moulon",
@@ -284,13 +283,7 @@
         "Zhang",
         "Zongyue"
     ],
-    "python-envs.pythonProjects": [
-        {
-            "path": "",
-            "envManager": "ms-python.python:conda",
-            "packageManager": "ms-python.python:conda"
-        }
-    ],
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv",
     "[yaml]": {
         "editor.defaultFormatter": "redhat.vscode-yaml"
     },

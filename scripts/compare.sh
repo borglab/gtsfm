@@ -16,7 +16,7 @@ BRANCH_PR="$2"
 OUTPUT_FILE="comparisons/compare_${MASTER_PR}_${BRANCH_PR}.html"
 
 # Run the comparison
-python gtsfm/evaluation/visualize_benchmark_comparison.py \
+uv run --locked python gtsfm/evaluation/visualize_benchmark_comparison.py \
   --master_path ~/Downloads/gtsfm/${MASTER_PR}/ \
   --branch_path ~/Downloads/gtsfm/${BRANCH_PR}/ \
   --output_path ${OUTPUT_FILE}

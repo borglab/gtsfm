@@ -19,9 +19,11 @@ Authors: Zongyue Liu
 import atexit
 import json
 import os
+import shlex
 import signal
 import socket
 import subprocess
+import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -40,12 +42,11 @@ logger = logger_utils.get_logger()
 class SSHTunnelManager:
     """Manages SSH tunnels and Dask cluster infrastructure"""
 
-    def __init__(self, config_file: str) -> None:
+    def __init__(self, config_file: str | Dict[str, Any]) -> None:
         """Initialize the SSH tunnel manager.
 
         Args:
-            config_file: Path to YAML configuration file containing cluster settings,
-                       SSH credentials, and port configurations
+            config_file: Path to the cluster YAML file or an already loaded configuration.
 
         Returns:
             None
@@ -54,7 +55,7 @@ class SSHTunnelManager:
             FileNotFoundError: If the configuration file cannot be found
             yaml.YAMLError: If the configuration file contains invalid YAML
         """
-        self.config = self._load_config(config_file)
+        self.config = config_file if isinstance(config_file, dict) else self._load_config(config_file)
         self.processes: List[subprocess.Popen] = []
         atexit.register(self.cleanup)
 
@@ -75,44 +76,15 @@ class SSHTunnelManager:
             if "SSH_USERNAME" in os.environ:
                 config["username"] = os.environ["SSH_USERNAME"]
 
-            # Add conda environment override
-            if "CONDA_ENV_NAME" in os.environ:
-                config["conda_env"] = os.environ["CONDA_ENV_NAME"]
-            elif "conda_env" not in config:
-                config["conda_env"] = "gtsfm-v1"  # Default fallback value
+            database = config["database"]
+            for key in ("host", "port", "database", "user", "password"):
+                variable = f"POSTGRES_{key.upper()}"
+                if variable in os.environ:
+                    database[key] = os.environ[variable]
+                if not database.get(key):
+                    raise ValueError(f"Missing database setting {variable}")
+            database["port"] = int(database["port"])
 
-            # Define required environment variables for database
-            REQUIRED_DB_ENV_VARS = {
-                "POSTGRES_HOST": "database host",
-                "POSTGRES_PORT": "database port",
-                "POSTGRES_DATABASE": "database name",
-                "POSTGRES_USER": "database user",
-                "POSTGRES_PASSWORD": "database password",
-            }
-
-            def validate_db_environment():
-                """Validate that all required database environment variables are set."""
-                missing_vars = []
-                for var, description in REQUIRED_DB_ENV_VARS.items():
-                    if var not in os.environ:
-                        missing_vars.append(f"{var} ({description})")
-
-                if missing_vars:
-                    raise EnvironmentError(
-                        f"Missing required database environment variables: {', '.join(missing_vars)}"
-                    )
-
-            # Validate all required database environment variables are present
-            validate_db_environment()
-
-            # Now safely set the config values knowing they exist
-            config["database"]["host"] = os.environ["POSTGRES_HOST"]
-            config["database"]["port"] = int(os.environ["POSTGRES_PORT"])
-            config["database"]["database"] = os.environ["POSTGRES_DATABASE"]
-            config["database"]["user"] = os.environ["POSTGRES_USER"]
-            config["database"]["password"] = os.environ["POSTGRES_PASSWORD"]
-
-            # For DASK_WORKERS, since it's optional, we can keep the existing check
             if "DASK_WORKERS" in os.environ:
                 config["workers"] = json.loads(os.environ["DASK_WORKERS"])
 
@@ -186,7 +158,7 @@ class SSHTunnelManager:
             logger.error(f"Error killing process on port {port}: {e}")
             return False
 
-    def cleanup(self):
+    def cleanup(self) -> None:
         """
         Terminate all started processes.
 
@@ -196,7 +168,9 @@ class SSHTunnelManager:
         Returns:
             None
         """
-        for p in self.processes:
+        if not self.processes:
+            return
+        for p in reversed(self.processes):
             if p and p.poll() is None:
                 try:
                     p.terminate()
@@ -206,6 +180,7 @@ class SSHTunnelManager:
                         p.kill()
                     except Exception:
                         pass
+        self.processes.clear()
         logger.info("All SSH tunnel processes cleaned up.")
 
     def setup_ssh_tunnels(self) -> None:
@@ -249,7 +224,8 @@ class SSHTunnelManager:
             ssh_tunnel_cmd = [
                 "ssh",
                 "-N",
-                "-f",
+                "-o",
+                "ExitOnForwardFailure=yes",
                 "-R",
                 f"{scheduler_port}:localhost:{scheduler_port}",
                 "-R",
@@ -261,8 +237,10 @@ class SSHTunnelManager:
 
             ssh_tunnel_proc = subprocess.Popen(ssh_tunnel_cmd)
             self.processes.append(ssh_tunnel_proc)
-            logger.info(f"SSH tunnel established. Process ID: {ssh_tunnel_proc.pid}")
             time.sleep(3)
+            if ssh_tunnel_proc.poll() is not None:
+                raise RuntimeError(f"SSH tunnel to {hostname} exited during startup")
+            logger.info(f"SSH tunnel established. Process ID: {ssh_tunnel_proc.pid}")
 
     def start_dask_scheduler(self) -> subprocess.Popen:
         """
@@ -282,22 +260,18 @@ class SSHTunnelManager:
         """
         scheduler_port = self.config["scheduler"]["port"]
         dashboard_port = self.config["scheduler"]["dashboard"]
-        conda_env = self.config["conda_env"]
 
         logger.info("Starting Dask scheduler...")
         dask_scheduler_cmd = [
-            "conda",
-            "run",
-            "-n",
-            conda_env,  # Use configured environment name
-            "dask-scheduler",
+            sys.executable,
+            "-m",
+            "distributed.cli.dask_scheduler",
             "--host",
             "localhost",
             "--port",
             str(scheduler_port),
             "--dashboard-address",
             f"localhost:{dashboard_port}",
-            "--no-show",
         ]
 
         dask_scheduler_proc = subprocess.Popen(dask_scheduler_cmd)
@@ -322,9 +296,8 @@ class SSHTunnelManager:
         """
         Start Dask worker processes on all configured remote servers.
 
-        Connects to each remote server via SSH, activates the conda environment,
-        and starts a Dask worker that connects back to the local scheduler through
-        the established SSH tunnels.
+        Use the remote checkout's uv interpreter directly so non-interactive SSH
+        sessions do not need shell activation.
 
         Args:
             None
@@ -340,31 +313,35 @@ class SSHTunnelManager:
         scheduler_port = self.config["scheduler"]["port"]
         workers = self.config["workers"]  # Now a dict {hostname: port}
         worker_processes = []
-        conda_env = self.config["conda_env"]  # Get configured environment name
+        remote_python = os.environ.get("GTSFM_REMOTE_PYTHON") or self.config.get("remote_python") or sys.executable
 
         for hostname, worker_port in workers.items():
             server_address = f"{username}@{hostname}"
 
             logger.info(f"Starting Dask worker on remote server {hostname}...")
-            remote_cmd = (
-                f"ssh -t {server_address} 'bash -c \""
-                f"export PATH=/home/{username}/miniconda3/bin:$PATH && "
-                f"source /home/{username}/miniconda3/etc/profile.d/conda.sh && "
-                f"conda activate {conda_env} && "  # Use configured environment name
-                f"dask-worker tcp://localhost:{scheduler_port} "
-                f"--listen-address tcp://0.0.0.0:{worker_port} "
-                f"--contact-address tcp://localhost:{worker_port} "
-                "--death-timeout 300 "
-                "--lifetime 7200 "  # Add lifetime limit (2 hours) for safety
-                "--nanny-port 0"  # Let system assign nanny port dynamically
-                "\"'"
-            )
-
-            dask_worker_proc = subprocess.Popen(remote_cmd, shell=True)
+            worker_cmd = [
+                remote_python,
+                "-m",
+                "distributed.cli.dask_worker",
+                f"tcp://localhost:{scheduler_port}",
+                "--listen-address",
+                f"tcp://127.0.0.1:{worker_port}",
+                "--contact-address",
+                f"tcp://localhost:{worker_port}",
+                "--death-timeout",
+                "300",
+                "--lifetime",
+                "7200",
+                "--nanny-port",
+                "0",
+            ]
+            # SSH passes the command through the remote shell, even with a local argv list.
+            remote_cmd = ["ssh", "-tt", "--", server_address, "exec " + shlex.join(worker_cmd)]
+            dask_worker_proc = subprocess.Popen(remote_cmd)
             self.processes.append(dask_worker_proc)
             worker_processes.append(dask_worker_proc)
             logger.info(f"Remote Dask worker started on {hostname}. Process ID: {dask_worker_proc.pid}")
-            logger.info(f"  - Worker will listen on port {worker_port}")
+            logger.info(f"  - Worker will listen on localhost:{worker_port}")
             logger.info(f"  - Connecting to scheduler at tcp://localhost:{scheduler_port}")
             time.sleep(5)  # Increased wait time for worker to stabilize
 
@@ -417,8 +394,7 @@ def setup_cluster_infrastructure(config: Dict[str, Any]) -> Tuple[int, List[subp
         This function is maintained for backward compatibility.
         New code should use SSHTunnelManager directly.
     """
-    manager = SSHTunnelManager()
-    manager.config = config
+    manager = SSHTunnelManager(config)
     scheduler_port = manager.setup_complete_infrastructure()
     return scheduler_port, manager.processes
 

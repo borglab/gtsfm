@@ -1,6 +1,6 @@
 # GTSfM Studio experiments
 
-Start Studio on the Mac with `gtsfm run`. Named execution configurations stay on
+Start Studio on the Mac with `uv run gtsfm run`. Named execution configurations stay on
 that Mac and populate the editable controls used for submission.
 
 ## One experiment, from inputs to evidence
@@ -17,7 +17,7 @@ Studio displays actual capture previews and reads image headers automatically.
 metrics, resolved pipeline configuration, logs and downloads in the same context.
 New runs record the source content fingerprint, Python/package versions and SHA-256
 input manifest. A checkout also records its Git commit and whether it has local
-changes. An installed wheel fingerprints its installed files. Older runs
+changes. Older runs
 explicitly report missing provenance.
 
 **Use these settings** makes an editable copy without starting a job. The experiment
@@ -93,14 +93,14 @@ input paths; the control machine owns worker SSH authentication. This is not a
 Slurm/PBS allocation. The optional expert YAML field remains available; normal
 saved UI settings do not require authoring YAML or entering a configuration path.
 
-See [native Dask configuration](dask-configuration.md).
+See [native Dask configuration](dask-configuration.md) and the [Falcon setup](../deployment/CLUSTER.md#falcon-and-other-ssh-workers).
 
 ## Verification
 
 Start a real experiment in Studio, then verify its returned results with:
 
 ```bash
-python scripts/verify_studio_run.py --studio-url http://127.0.0.1:5173 \
+uv run python scripts/verify_studio_run.py --studio-url http://127.0.0.1:5173 \
   --job-id YOUR_RUN_ID --expected-cameras 12 \
   --output /tmp/studio-acceptance/report.json
 ```

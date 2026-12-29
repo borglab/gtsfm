@@ -974,7 +974,11 @@ dependencies = [
 all = [
     { name = "cuda-bindings", marker = "sys_platform == 'linux'" },
     { name = "dask-cuda", marker = "sys_platform == 'linux'" },
+    { name = "torch-scatter", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
     { name = "xformers", marker = "sys_platform == 'linux'" },
+]
+anysplat = [
+    { name = "torch-scatter", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
 ]
 complete = [
     { name = "xformers", marker = "sys_platform == 'linux'" },
@@ -1041,7 +1045,7 @@ requires-dist = [
     { name = "poselib", specifier = "==2.0.5" },
     { name = "psycopg2-binary" },
     { name = "pycolmap", specifier = "==3.11.1" },
-    { name = "pydegensac" },
+    { name = "pydegensac", specifier = ">=0.3.0" },
     { name = "pydot" },
     { name = "pyglet", specifier = "<2" },
     { name = "pyparsing", specifier = ">=3.0.9" },
@@ -1059,6 +1063,8 @@ requires-dist = [
     { name = "torch", marker = "sys_platform != 'darwin' and sys_platform != 'linux'", specifier = ">=2.5.0,<2.8.0" },
     { name = "torch", marker = "sys_platform == 'darwin'", specifier = ">=2.5.0,<2.8.0", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "sys_platform == 'linux'", specifier = ">=2.5.0,<2.8.0", index = "https://download.pytorch.org/whl/cu128" },
+    { name = "torch-scatter", marker = "platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'all'", url = "https://data.pyg.org/whl/torch-2.7.0%2Bcu128/torch_scatter-2.1.2%2Bpt27cu128-cp312-cp312-linux_x86_64.whl" },
+    { name = "torch-scatter", marker = "platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'anysplat'", url = "https://data.pyg.org/whl/torch-2.7.0%2Bcu128/torch_scatter-2.1.2%2Bpt27cu128-cp312-cp312-linux_x86_64.whl" },
     { name = "torchmetrics", specifier = "==1.7.3" },
     { name = "torchvision", marker = "sys_platform != 'darwin' and sys_platform != 'linux'", specifier = ">=0.20.0,<0.23.0" },
     { name = "torchvision", marker = "sys_platform == 'darwin'", specifier = ">=0.20.0,<0.23.0", index = "https://download.pytorch.org/whl/cpu" },
@@ -1073,7 +1079,7 @@ requires-dist = [
     { name = "xformers", marker = "sys_platform == 'linux' and extra == 'all'", specifier = "==0.0.30" },
     { name = "xformers", marker = "sys_platform == 'linux' and extra == 'complete'", specifier = "==0.0.30" },
 ]
-provides-extras = ["complete", "romav2", "multi-gpu", "all"]
+provides-extras = ["complete", "romav2", "multi-gpu", "anysplat", "all"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -2537,16 +2543,16 @@ wheels = [
 
 [[package]]
 name = "pydegensac"
-version = "0.1.2"
+version = "0.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e0/13/b86ee28473e75713fa7c1f4dc6648bea4a0a34219dcbb2ce1638ab973017/pydegensac-0.1.2-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:ce64914e723a66fb4fb2b91d2e018cff2db67771c07f96845bfa14ef9adc96d3", size = 108619, upload-time = "2026-01-07T21:06:08.544Z" },
-    { url = "https://files.pythonhosted.org/packages/f4/72/f98355525537122360cf44126b33103c23bade8078346bfb58a9be2ea833/pydegensac-0.1.2-cp312-cp312-macosx_11_0_x86_64.whl", hash = "sha256:615c0b32e9d4a00b3167ba8d7d9cae3085f186a653ac062511ec5dcd95892914", size = 108619, upload-time = "2026-01-07T21:06:09.839Z" },
-    { url = "https://files.pythonhosted.org/packages/54/dc/cd8f0d65ffcfa9d3e2338b20b92e54b13a45502fc84e74d5ee7cdf978d7b/pydegensac-0.1.2-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:27eaa44ca4737a0c12e4c329addd73aeb47e42daa9da6770fa670220a049536a", size = 3416108, upload-time = "2026-01-07T21:06:11.357Z" },
-    { url = "https://files.pythonhosted.org/packages/33/f1/299da42aa56952f80f46ef0bb83da420c0609e8720d9fe22c9a8a19d8d51/pydegensac-0.1.2-cp312-cp312-win_amd64.whl", hash = "sha256:8862d510fbf8ab92e5096578d15a02b8f1b430240739f1a39c706d96cb62158d", size = 5635114, upload-time = "2026-01-07T21:06:13.174Z" },
+    { url = "https://files.pythonhosted.org/packages/f5/2a/4c41039aec08c558a4b20c16a1dddf1b224d2143fa74c7ce3e523e858a9d/pydegensac-0.3.1-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:ffc4a5b410745ff4fee5ba66b0c79fe996610accf3aa95528bf400dc2d73198a", size = 157710, upload-time = "2026-11-11T08:55:38.355Z" },
+    { url = "https://files.pythonhosted.org/packages/52/38/5d94074b7f90249d377212ce949bae23a13ec8e61215b229c1f486469daf/pydegensac-0.3.1-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:bad40bc6760a1f9ffeeea61c70881acab20e795704ca5831e7393bd8a981acd9", size = 139386, upload-time = "2026-11-11T08:55:39.673Z" },
+    { url = "https://files.pythonhosted.org/packages/71/fc/7b0b4ebbc85bdda2064861c6f68a96a3cd26d5635768b6e0043df404551c/pydegensac-0.3.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:ff83dc37f972ed3172b9ce55ce79d3d50a43bbda4fc043359c97213e30381eed", size = 10532578, upload-time = "2026-11-11T08:55:41.33Z" },
+    { url = "https://files.pythonhosted.org/packages/fa/bb/ca4ee6836bc1ca6ac73d929e9d8eeca49b2666653cb3518214fefcd273c1/pydegensac-0.3.1-cp312-cp312-win_amd64.whl", hash = "sha256:029310cd52b09c92b1fc93a328cfb2e15b8848edcdfea8f58e38b421872996f4", size = 5751265, upload-time = "2026-11-11T08:55:43.74Z" },
 ]
 
 [[package]]
@@ -3255,6 +3261,21 @@ dependencies = [
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a1/37/a37495502bc7a23bf34f89584fa5a78e25bae7b8da513bc1b8f97afb7009/torch-2.7.1-cp312-cp312-win_amd64.whl", hash = "sha256:d8bf6e1856ddd1807e79dc57e54d3335f2b62e6f316ed13ed3ecfe1fc1df3d8b", size = 216050349, upload-time = "2025-06-04T17:38:59.709Z" },
 ]
+
+[[package]]
+name = "torch-scatter"
+version = "2.1.2+pt27cu128"
+source = { url = "https://data.pyg.org/whl/torch-2.7.0%2Bcu128/torch_scatter-2.1.2%2Bpt27cu128-cp312-cp312-linux_x86_64.whl" }
+wheels = [
+    { url = "https://data.pyg.org/whl/torch-2.7.0%2Bcu128/torch_scatter-2.1.2%2Bpt27cu128-cp312-cp312-linux_x86_64.whl", hash = "sha256:dfcc9b3d2d6e255944def5f4f0ed91c41e5267de7c56fd31c54547d475c5392c" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pytest", marker = "extra == 'test'" },
+    { name = "pytest-cov", marker = "extra == 'test'" },
+]
+provides-extras = ["test"]
 
 [[package]]
 name = "torchmetrics"

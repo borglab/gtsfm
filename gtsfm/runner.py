@@ -509,7 +509,7 @@ class GtsfmRunner:
         try:
             from dask_cuda import LocalCUDACluster
         except ImportError:
-            raise ImportError("dask-cuda is required for GPU clusters. Install with: pip install dask-cuda")
+            raise ImportError("GPU clusters require dask-cuda. Run uv sync --locked --extra multi-gpu.")
 
         n_workers = len(workers)
 

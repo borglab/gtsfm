@@ -100,7 +100,7 @@ if [[ -z "$HF_TOKEN" ]]; then
 else
     VGGT_OMEGA_WEIGHTS_DIR="./thirdparty/vggt-omega/weights"
     mkdir -p $VGGT_OMEGA_WEIGHTS_DIR
-    hf download facebook/VGGT-Omega vggt_omega_1b_512.pt \
+    uv run --locked hf download facebook/VGGT-Omega vggt_omega_1b_512.pt \
     --token "$HF_TOKEN" \
     --local-dir "$VGGT_OMEGA_WEIGHTS_DIR"
 fi

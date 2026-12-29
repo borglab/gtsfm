@@ -56,8 +56,8 @@ For `SSHCluster`, install compatible versions of GTSfM, its system libraries,
 and Dask on the client, scheduler and workers so each process can import the
 task graph. Keep input paths available on the workers.
 
-The experiment used the repository's Dask/distributed **2025.9.1**, without a
-dependency upgrade. Consult the installed version when newer stable docs differ.
+See [the cluster guide](../deployment/CLUSTER.md) for SSH and Slurm examples.
+Use the Dask version in `uv.lock` when checking constructor options.
 
 - [Dask configuration, YAML and environment variables](https://docs.dask.org/en/stable/configuration.html)
 - [Dask LocalCluster constructor](https://distributed.dask.org/en/stable/api.html#distributed.LocalCluster)
