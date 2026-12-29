@@ -56,26 +56,47 @@ This is Modal's browser login with native local credentials. Organization-wide
 feature configured by the workspace administrator. Studio does not implement a
 separate identity provider or claim a custom OAuth integration.
 
-Choose an available GPU and **Run experiment**. Studio builds the current checkout,
-checks the CPU control service, then stages inputs and submits computation. Matching
-completed deployments are reused within the running Studio host when source,
-account and resources match; health checks still run. Matching uploaded dataset
-contents can be reused on the remote host before another transfer. Account
-connection alone does not start a GPU reconstruction.
+### Run Lund Door on a CPU
 
-Native Modal Images, Functions, Volume, Dict and Secret objects provide execution.
-HTTP/control traffic uses CPU; only reconstruction uses the single-GPU function.
-The Modal device is normalized to `cuda:0`, including legacy saved CPU configurations.
-The provider also rejects unsupported devices before spawning a call. Finished jobs
+1. Under **Sample datasets**, select **Lund Door** first. Selecting the sample
+   loads its recommended model and image resolution.
+2. Choose **No splats**. In **Advanced Configuration**, select **Unified** under
+   **All reconstruction presets**. Set **Maximum image resolution** to `640`,
+   **Image retriever** to **Sequential**, **Frame lookahead** to `3` and
+   **Correspondence** to **SIFT Brute Force**. Enter
+   `image_pairs_generator.global_descriptor=null` in **Expert Hydra overrides**.
+3. Choose **Modal cloud**, connect the account and select **CPU only** under
+   **Modal device**. The default is one worker with two threads and 16 GB of
+   memory. **Machine settings** lets you adjust these resources.
+4. Choose **Run experiment**. Check for 12 cameras in **Experiments**. The
+   retriangulated scene may have more tracks than the bundle adjustment result.
+
+CPU only requests no GPU from Modal. CPU and memory usage still count toward
+your account's compute usage. The locked Linux environment includes CUDA
+libraries even on CPU workers. For Gaussian splatting, select an NVIDIA GPU.
+Modal requires a payment method for GPU use.
+
+### How Studio runs a Modal job
+
+Studio builds the current checkout, checks the CPU control service, stages
+inputs and submits computation. Within the running Studio host it can reuse
+a completed deployment when source, account, device and resources match.
+Studio still checks workspace health. Matching uploaded datasets can be reused.
+
+A separate function runs the reconstruction on CPU or on a single GPU.
+Studio uses the selected Modal device to set the worker hardware to `cpu`
+or `cuda:0`. Older saved GPU configurations continue to select CUDA even
+if their legacy remote hardware field says CPU. The control service rejects
+incompatible device choices before starting a worker. Finished jobs
 transfer authenticated result archives back to the Studio host. Input paths remain
 local in the submitted record; executed source/runtime identity comes from the worker
 when recorded. Source-photo resolution uses original uploaded inputs or downloaded
 sample imagery.
 
 Use Modal SDK 1.6.3 or newer for the selected image builder; `uv sync` installs the
-locked integration. GPU access, account approval and available capacity are controlled
+locked integration. Account approval, GPU access and available capacity are controlled
 by Modal. A deployed and healthy control service does not prove GPU execution or
-successful result transfer. Verify the FunctionCall and GPU-container state after
+successful result transfer. Verify the FunctionCall and worker container state after
 completion/cancellation; a configured scale-down window alone is not E2E evidence.
 
 ## Local persistence and native Dask workers

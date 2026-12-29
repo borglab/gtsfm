@@ -1,4 +1,4 @@
-"""Modal deployment definition for the GTSFM GPU workspace.
+"""Modal deployment definition for the GTSFM workspace.
 
 This file is evaluated by ``modal deploy`` on the user's machine. It packages
 the current checkout and exposes the same FastAPI workspace used locally.
@@ -44,7 +44,11 @@ IS_MODAL_RUNTIME = os.environ.get("MODAL_IS_REMOTE") == "1" or not modal.is_loca
 SOURCE_ROOT = (
     Path("/root") if IS_MODAL_RUNTIME else Path(os.environ.get("GTSFM_SOURCE_ROOT", Path.cwd())).expanduser().resolve()
 )
-GPU = os.environ.get("GTSFM_MODAL_GPU", "L40S")
+# Keep the existing deployment field for saved GPU profiles. CPU explicitly requests no accelerator.
+DEVICE = os.environ.get("GTSFM_MODAL_GPU", "L40S")
+CPU_ONLY = DEVICE == "CPU"
+WORKER_HARDWARE = "cpu" if CPU_ONLY else "cuda:0"
+WORKER_NAME = "gtsfm_cpu_job" if CPU_ONLY else "gtsfm_gpu_job"
 MODAL_CPU = float(os.environ.get("GTSFM_MODAL_CPU", "8"))
 MODAL_MEMORY_MB = int(os.environ.get("GTSFM_MODAL_MEMORY_MB", "65536"))
 # One derived bearer key protects the workspace API. The local deploy process
@@ -87,7 +91,7 @@ RUNTIME_ENV = {
     "CC": "/usr/bin/gcc",
     "CXX": "/usr/bin/g++",
     "PYTHONPATH": "/root",
-    "GTSFM_MODAL_GPU": GPU,
+    "GTSFM_MODAL_GPU": DEVICE,
     "GTSFM_MODAL_CPU": str(MODAL_CPU),
     "GTSFM_MODAL_MEMORY_MB": str(MODAL_MEMORY_MB),
 }
@@ -101,10 +105,13 @@ def _build_workspace_images() -> tuple[modal.Image, modal.Image]:
         for key in ("GTSFM_SOURCE_COMMIT", "GTSFM_SOURCE_DIRTY", "GTSFM_SOURCE_FINGERPRINT")
         if key in os.environ
     }
-    gpu_image = (
-        modal.Image.from_registry("nvidia/cuda:12.8.1-devel-ubuntu22.04", add_python="3.12")
-        .entrypoint([])
-        .apt_install(
+    base_image = (
+        modal.Image.debian_slim(python_version="3.12")
+        if CPU_ONLY
+        else modal.Image.from_registry("nvidia/cuda:12.8.1-devel-ubuntu22.04", add_python="3.12").entrypoint([])
+    )
+    worker_image = (
+        base_image.apt_install(
             "build-essential",
             "git",
             "graphviz",
@@ -119,8 +126,8 @@ def _build_workspace_images() -> tuple[modal.Image, modal.Image]:
         .uv_sync(str(SOURCE_ROOT), groups=[], frozen=True, extra_options="--no-default-groups")
     )
 
-    gpu_image = (
-        gpu_image.env(source_env)
+    worker_image = (
+        worker_image.env(source_env)
         .add_local_dir(SOURCE_ROOT / "gtsfm", "/root/gtsfm", ignore=SOURCE_EXCLUDES)
         .add_local_dir(SOURCE_ROOT / "visualization", "/root/visualization", ignore=SOURCE_EXCLUDES)
         .add_local_dir(SOURCE_ROOT / "thirdparty", "/root/thirdparty", ignore=THIRDPARTY_EXCLUDES)
@@ -128,7 +135,7 @@ def _build_workspace_images() -> tuple[modal.Image, modal.Image]:
 
     # Browser traffic, health checks, uploads, status polling, and file downloads
     # do not require CUDA. Keep them on a small CPU image so they cannot wake or
-    # hold an expensive GPU worker. Only ``gtsfm_gpu_job`` below uses gpu_image.
+    # hold a reconstruction worker. Only ``gtsfm_reconstruction`` below uses worker_image.
     control_image = (
         modal.Image.debian_slim(python_version="3.12")
         .pip_install(
@@ -145,15 +152,15 @@ def _build_workspace_images() -> tuple[modal.Image, modal.Image]:
         .add_local_dir(SOURCE_ROOT / "gtsfm", "/root/gtsfm", ignore=SOURCE_EXCLUDES)
         .add_local_dir(SOURCE_ROOT / "visualization", "/root/visualization", ignore=SOURCE_EXCLUDES)
     )
-    return gpu_image, control_image
+    return worker_image, control_image
 
 
 # Container hydration uses the deployed images, without local source mounts.
 if IS_MODAL_RUNTIME:
-    gpu_image = modal.Image.debian_slim(python_version="3.12")
+    worker_image = modal.Image.debian_slim(python_version="3.12")
     control_image = modal.Image.debian_slim(python_version="3.12")
 else:
-    gpu_image, control_image = _build_workspace_images()
+    worker_image, control_image = _build_workspace_images()
 
 app = modal.App("gtsfm-studio")
 workspace = modal.Volume.from_name("gtsfm-studio-data", create_if_missing=True)
@@ -170,22 +177,22 @@ def _cancelled_job(job_id: str) -> dict[str, Any] | None:
 
 
 @app.function(
-    image=gpu_image,
-    gpu=GPU,
+    image=worker_image,
+    name=WORKER_NAME,
+    gpu=None if CPU_ONLY else DEVICE,
     cpu=MODAL_CPU,
     memory=MODAL_MEMORY_MB,
     timeout=24 * 60 * 60,
     startup_timeout=30 * 60,
     max_containers=1,
-    # Prefer cost savings over a warm GPU. Modal's minimum is two seconds, so
-    # the accelerator is released almost immediately after a job completes.
+    # Release the reconstruction worker promptly when the job completes.
     scaledown_window=2,
     # The target is intentionally absent from the image. Modal requires Volume
     # mount paths to be empty before the container starts.
     volumes={WORKSPACE_MOUNT: workspace},
 )
-def gtsfm_gpu_job(job_id: str, spec: dict[str, Any]) -> dict[str, Any]:
-    """Run exactly one reconstruction on GPU and publish lightweight state."""
+def gtsfm_reconstruction(job_id: str, spec: dict[str, Any]) -> dict[str, Any]:
+    """Run exactly one reconstruction on the selected device and publish lightweight state."""
     if cancelled := _cancelled_job(job_id):
         return cancelled
 
@@ -198,9 +205,9 @@ def gtsfm_gpu_job(job_id: str, spec: dict[str, Any]) -> dict[str, Any]:
         }
     )
     manager = JobManager(Path(WORKSPACE_MOUNT) / "results", restore_history=False)
-    gpu_spec = dict(spec)
-    gpu_spec["execution_target"] = "local"
-    gpu_spec["hardware"] = "cuda:0"
+    worker_spec = dict(spec)
+    worker_spec["execution_target"] = "local"
+    worker_spec["hardware"] = WORKER_HARDWARE
 
     def publish(payload: Mapping[str, Any]) -> None:
         state = dict(payload)
@@ -210,7 +217,7 @@ def gtsfm_gpu_job(job_id: str, spec: dict[str, Any]) -> dict[str, Any]:
         job_state[job_id] = state
 
     try:
-        manager.start(gpu_spec, job_id=job_id)
+        manager.start(worker_spec, job_id=job_id)
         last_committed_preview_version = 0
         while True:
             if cancelled := _cancelled_job(job_id):
@@ -218,7 +225,7 @@ def gtsfm_gpu_job(job_id: str, spec: dict[str, Any]) -> dict[str, Any]:
                 return cancelled
             job = manager.get(job_id)
             if job is None:
-                raise RuntimeError("GPU worker lost the active job")
+                raise RuntimeError("Modal worker lost the active job")
             payload = job.public()
             preview_path = Path(job.live_root) / "live_splats.ply"
             preview_version = preview_path.stat().st_mtime_ns if preview_path.is_file() else 0
@@ -258,8 +265,8 @@ def gtsfm_gpu_job(job_id: str, spec: dict[str, Any]) -> dict[str, Any]:
         raise
 
 
-class ModalGpuJobManager(JobManager):
-    """CPU-side job controller that dispatches only pipelines to a GPU Function."""
+class ModalJobManager(JobManager):
+    """CPU-side job controller that dispatches only pipelines to the reconstruction Function."""
 
     def __init__(self, results_root: Path) -> None:
         super().__init__(results_root, restore_history=False)
@@ -291,7 +298,7 @@ class ModalGpuJobManager(JobManager):
                 output_root=str(payload.get("output_root") or self.results_root / "runs" / job_id),
                 live_root=str(payload.get("live_root") or self.runtime_root / "live" / job_id),
                 spec=public_spec(dict(payload.get("spec") or {})),
-                command=list(payload.get("command") or ["modal", "gtsfm_gpu_job", job_id]),
+                command=list(payload.get("command") or ["modal", WORKER_NAME, job_id]),
             )
             self._jobs[job_id] = job
         job.status = str(payload.get("status") or job.status)
@@ -318,7 +325,7 @@ class ModalGpuJobManager(JobManager):
                     pass
                 except Exception as exc:
                     job.status = "failed"
-                    job.error = f"Modal GPU worker failed: {exc}"
+                    job.error = f"Modal worker failed: {exc}"
                     job.updated_at = _utc_now()
                     job.log_tail.append(job.error)
                     del job.log_tail[:-250]
@@ -359,14 +366,20 @@ class ModalGpuJobManager(JobManager):
     def start(self, spec: Mapping[str, Any], *, job_id: str | None = None) -> dict[str, Any]:
         if str(spec.get("execution_target") or "local") != "local":
             raise ValueError("The Modal control service only accepts local worker specifications")
-        if str(spec.get("hardware") or "cuda:0") != "cuda:0":
-            raise ValueError("This Modal workspace runs on cuda:0; select its GPU device before starting")
+        if str(spec.get("hardware") or WORKER_HARDWARE) != WORKER_HARDWARE:
+            raise ValueError(f"This Modal workspace runs on {WORKER_HARDWARE}. Select the matching device.")
+        if CPU_ONLY and (
+            spec.get("splat_implementation") in {"gsplat", "anysplat"}
+            or spec.get("run_gs")
+            or spec.get("job_type") == "splat"
+        ):
+            raise ValueError("Gaussian splatting requires a GPU. Select No splats for a CPU-only run.")
         job_id = job_id or uuid.uuid4().hex[:12]
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", job_id):
             raise ValueError("Job ID contains unsupported characters")
         name = re.sub(r"[^A-Za-z0-9._-]+", "-", str(spec.get("name") or "gtsfm-run")).strip("-.") or "gtsfm-run"
         worker_spec = public_spec(dict(spec))
-        worker_spec["hardware"] = "cuda:0"
+        worker_spec["hardware"] = WORKER_HARDWARE
         if worker_spec.get("splat_implementation") == "anysplat":
             worker_spec["config_name"] = "anysplat"
         now = _utc_now()
@@ -379,7 +392,7 @@ class ModalGpuJobManager(JobManager):
             output_root=str(self.results_root / "runs" / f"{name}-{job_id}"),
             live_root=str(self.runtime_root / "live" / job_id),
             spec=worker_spec,
-            command=["modal", "gtsfm_gpu_job", job_id],
+            command=["modal", WORKER_NAME, job_id],
         )
         # A workspace has one control container serving concurrent requests.
         # Keep admission and dispatch under one lock so they share a single slot.
@@ -394,14 +407,14 @@ class ModalGpuJobManager(JobManager):
                 job_state[job_id] = job.public()
                 known_ids = list(job_state.get("__job_ids__") or [])
                 job_state["__job_ids__"] = [item for item in known_ids if item != job_id][-99:] + [job_id]
-                call = gtsfm_gpu_job.spawn(job_id, worker_spec)
+                call = gtsfm_reconstruction.spawn(job_id, worker_spec)
                 self._calls[job_id] = call.object_id
                 # The worker can already be publishing. Keep the controller's
                 # durable cancellation handle separate from that status.
                 job_state[f"call:{job_id}"] = call.object_id
             except Exception as exc:
                 job.status = "failed"
-                job.error = f"Unable to start Modal GPU worker: {exc}"
+                job.error = f"Unable to start Modal worker: {exc}"
                 job.updated_at = _utc_now()
                 job_state[job_id] = job.public()
             return job.public()
@@ -430,25 +443,31 @@ class ModalGpuJobManager(JobManager):
             return cancelled
 
 
-def modal_gpu_hardware() -> dict[str, Any]:
+def modal_worker_hardware() -> dict[str, Any]:
     """Describe the configured worker without allocating it for inspection."""
 
     return {
-        "summary": f"Modal {GPU} GPU worker configured",
+        "summary": f"Modal {DEVICE} worker configured",
         "devices": [
             {
-                "id": "cuda:0",
-                "kind": "cuda",
-                "index": 0,
-                "label": f"Modal {GPU}",
+                "id": WORKER_HARDWARE,
+                "kind": "cpu" if CPU_ONLY else "cuda",
+                "index": None if CPU_ONLY else 0,
+                "label": f"Modal {DEVICE}",
                 "status": "available",
                 "memory": None,
                 "details": "Allocated only while a reconstruction is running",
-                "supports_gaussian_splatting": True,
+                "supports_gaussian_splatting": not CPU_ONLY,
             }
         ],
-        "accelerator_count": 1,
-        "platform": {"system": "Linux", "machine": "x86_64", "python": "3.12", "torch": None, "cuda": "12.8"},
+        "accelerator_count": 0 if CPU_ONLY else 1,
+        "platform": {
+            "system": "Linux",
+            "machine": "x86_64",
+            "python": "3.12",
+            "torch": None,
+            "cuda": None if CPU_ONLY else "12.8",
+        },
     }
 
 
@@ -466,7 +485,7 @@ def modal_gpu_hardware() -> dict[str, Any]:
 @modal.concurrent(max_inputs=50)
 @modal.asgi_app(label="gtsfm-workspace")
 def gtsfm_workspace():
-    """Serve control-plane HTTP traffic on CPU and dispatch pipelines to GPU."""
+    """Serve control-plane HTTP traffic on CPU and dispatch pipelines to the selected worker."""
 
     import hmac
 
@@ -482,11 +501,11 @@ def gtsfm_workspace():
 
     from visualization.app import create_app
 
-    manager = ModalGpuJobManager(Path(WORKSPACE_MOUNT) / "results")
+    manager = ModalJobManager(Path(WORKSPACE_MOUNT) / "results")
     web_app = create_app(
         f"{WORKSPACE_MOUNT}/results",
         job_manager=manager,
-        hardware_provider=modal_gpu_hardware,
+        hardware_provider=modal_worker_hardware,
     )
 
     @web_app.middleware("http")

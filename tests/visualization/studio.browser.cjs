@@ -114,7 +114,7 @@ test('an explicit GPU choice survives recommendation and schema updates', async 
   await page.locator('label').filter({ hasText: /^Sample scene/ }).locator('select').selectOption('door');
   await step(page, 'Compute');
   await page.getByRole('button', { name: /Modal cloud/ }).click();
-  const gpu = page.locator('label').filter({ hasText: /^GPU/ }).locator('select');
+  const gpu = page.getByLabel('Modal device', {exact: true});
   await gpu.selectOption('H100');
   await step(page, 'Pipeline');
   await page.locator('label').filter({ hasText: /^Splat implementation/ }).locator('select').selectOption('none');
@@ -141,7 +141,7 @@ test('invalid saved-configuration responses show a load error without crashing t
   }
 });
 
-async function fixtureModalOnboarding(page) {
+async function fixtureModalOnboarding(page, hardware = defaults['/api/hardware']) {
   await page.route('**/api/modal/connect', route => route.fulfill({json:{status:'connected',profile:'native-profile',workspace:'Research',profiles:['native-profile'],login_url:'',code:'',error:''}}));
   await page.route('**/api/modal/deploy', route => {
     const requested = route.request().postDataJSON();
@@ -151,7 +151,7 @@ async function fixtureModalOnboarding(page) {
       gpu: requested.gpu, cpu: requested.cpu, memory_mb: requested.memory_mb,
       endpoint: 'https://fixture.modal.test', api_key: 'fixture-workspace-key', log_tail: [] } });
   });
-  await page.route('**/api/remote/inspect', route => route.fulfill({json:{hardware:defaults['/api/hardware'],configuration:config}}));
+  await page.route('**/api/remote/inspect', route => route.fulfill({json:{hardware,configuration:config}}));
   await page.getByRole('button', {name:'Connect saved Modal account'}).click();
   await page.getByRole('heading', {name:'Connected to Research'}).waitFor();
   assert.equal(await page.getByLabel('Token secret', {exact:true}).count(),0);
@@ -573,4 +573,49 @@ test('H toggles the full viewport and Escape restores the same reconstruction', 
   await page.waitForFunction(() => !document.querySelector('#renderCanvas').classList.contains('clean-view'));
   assert.deepEqual(await canvas.boundingBox(), original);
   assert.equal(await page.evaluate(() => window.gtsfmViewer.getState().cameras), 1);
+});
+
+
+test('CPU-only Modal persists through sample recommendations and submits without CUDA', async t => {
+  const page = await pageFor(t);
+  await ready(page);
+  await page.getByRole('button', { name: /Modal cloud/ }).click();
+  await fixtureModalOnboarding(page, {devices: [{id:'cpu',kind:'cpu',status:'available',supports_gaussian_splatting:false}]});
+  const device = page.getByLabel('Modal device', {exact:true});
+  await device.selectOption('CPU');
+  await chooseCapture(page);
+  const splat = page.getByLabel('Splat implementation', {exact:true});
+  await splat.selectOption('gsplat');
+  const run = page.getByRole('button', {name:'Run experiment',exact:true});
+  assert.equal(await run.isEnabled(), false);
+  await splat.selectOption('none');
+  assert.equal(await device.inputValue(), 'CPU');
+  let submitted;
+  await page.route('**/api/jobs', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({json:{items:[]}});
+    submitted = route.request().postDataJSON();
+    return route.fulfill({status:202,json:{id:'cpu-job',name:'CPU test',status:'queued',spec:submitted,command:[],log_tail:[]}});
+  });
+  const deploying = page.waitForRequest('**/api/modal/deploy');
+  await run.click();
+  const request = (await deploying).postDataJSON();
+  assert.equal(request.gpu, 'CPU');
+  assert.equal(request.cpu, 2);
+  assert.equal(request.memory_mb, 16384);
+  await eventually(() => !!submitted);
+  assert.equal(submitted.hardware, 'cpu');
+  assert.equal(submitted.remote_hardware, 'cpu');
+});
+
+test('saved CPU-only Modal settings select CPU even with a legacy hardware value', async t => {
+  const page = await pageFor(t);
+  const settings = {execution_target:'remote',modal_gpu:'CPU',remote_hardware:'cuda:0'};
+  await page.route('**/api/execution-configurations', route => route.fulfill({json:{items:[{name:'Modal CPU test',settings}]}}));
+  await ready(page);
+  await chooseCapture(page);
+  await step(page,'Compute');
+  await page.getByLabel('Saved execution configuration', {exact:true}).selectOption('Modal CPU test');
+  assert.equal(await page.getByLabel('Modal device', {exact:true}).inputValue(), 'CPU');
+  await page.getByRole('button', {name:/Machine settings Modal CPU/}).click();
+  assert.equal(await page.getByLabel('Workers', {exact:true}).isEnabled(), true);
 });

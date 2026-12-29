@@ -17,7 +17,8 @@ from typing import Any
 
 from visualization.source_identity import source_identity
 
-SUPPORTED_MODAL_GPUS = {
+SUPPORTED_MODAL_DEVICES = {
+    "CPU",
     "T4",
     "L4",
     "A10",
@@ -117,8 +118,8 @@ class ModalDeploymentManager:
     ) -> dict[str, Any]:
         if not token_id.startswith("ak-") or not token_secret.startswith("as-"):
             raise ValueError("Enter a valid Modal token ID and token secret")
-        if gpu not in SUPPORTED_MODAL_GPUS:
-            raise ValueError(f"Unsupported Modal GPU: {gpu}")
+        if gpu not in SUPPORTED_MODAL_DEVICES:
+            raise ValueError(f"Unsupported Modal device: {gpu}")
         if not 1 <= cpu <= 32:
             raise ValueError("Modal CPU allocation must be between 1 and 32 cores")
         if not 4096 <= memory_mb <= 524288:
@@ -144,7 +145,7 @@ class ModalDeploymentManager:
             if not allow_update:
                 raise ValueError(
                     "A Modal experiment is active. Wait for it to finish or stop it "
-                    "before updating code or changing the GPU."
+                    "before updating code or changing the device."
                 )
             deployment = ModalDeployment(
                 id=uuid.uuid4().hex[:12],
@@ -317,7 +318,7 @@ class ModalDeploymentManager:
                     return
                 deployment.status = "running"
                 deployment.phase = "building"
-                deployment.stage = "Building the CUDA workspace image"
+                deployment.stage = "Building the reconstruction image"
             return_code = run_command()
 
             if deployment.cancel_requested:
@@ -351,7 +352,7 @@ class ModalDeploymentManager:
                     return
                 deployment.status = "failed"
                 deployment.stage = {
-                    "building": "CUDA workspace image setup failed",
+                    "building": "Reconstruction image setup failed",
                     "deploying": "Modal workspace deployment failed",
                     "verifying": "Modal workspace verification failed",
                 }.get(deployment.phase, "Modal workspace setup failed")

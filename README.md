@@ -100,8 +100,9 @@ Additional Gaussian optimizer presets placed in `gtsfm/configs/gaussian_splattin
 
 The default VGGT checkpoint is downloaded from Hugging Face on first use when it is not already present. An explicitly configured checkpoint path is never replaced automatically.
 
-To run on a single Modal GPU, choose **Modal cloud** in Studio and connect your
-native Modal profile. Studio deploys the control service, stages the input
+To use Modal, choose **Modal cloud** in Studio and connect your native profile.
+Select **CPU only** under **Modal device** for SIFT with **No splats**, or
+select an NVIDIA GPU for Gaussian splatting. Studio deploys the control service, stages the input
 images, and brings the resulting reconstruction and splats back to the viewer.
 See [Studio execution](docs/setup/studio-execution.md) for setup and verification.
 

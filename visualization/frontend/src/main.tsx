@@ -262,7 +262,7 @@ function ModalDeploymentDialog({ deployment, onCancel, onClose }: { deployment: 
 }
 
 const MODAL_WORKSPACE_STEPS = [
-  { id: "building", label: "Prepare CUDA image", detail: "Install and cache the GTSFM environment" },
+  { id: "building", label: "Prepare worker image", detail: "Install and cache the GTSFM environment" },
   { id: "deploying", label: "Deploy workspace", detail: "Publish the FastAPI workspace on Modal" },
   { id: "verifying", label: "Start & verify workspace", detail: "Check the CPU control service before launching a run" },
 ] as const;
@@ -761,7 +761,12 @@ function rememberMachineThreads(profile: AdvancedMachineProfile, value: string):
   catch { /* storage is optional */ }
 }
 
+function modalHardware(device: string): "cpu" | "cuda:0" {
+  return device === "CPU" ? "cpu" : "cuda:0";
+}
+
 const MODAL_VM_RESOURCES: Record<string, { cpu: number; memoryGiB: number }> = {
+  CPU: { cpu: 2, memoryGiB: 16 },
   T4: { cpu: 4, memoryGiB: 32 },
   L4: { cpu: 4, memoryGiB: 32 },
   A10: { cpu: 6, memoryGiB: 48 },
@@ -790,11 +795,13 @@ function advancedMachineProfile(form: RunFormState, hardware: HardwareCatalog | 
       return {
         key: `modal:${form.modal_gpu}`,
         label: `Modal ${form.modal_gpu}`,
-        description: `${gpu?.memoryGiB ?? 48} GB GPU · CPU and RAM are provisioned when this workspace is deployed. One worker is fixed to the single GPU.`,
+        description: form.modal_gpu === "CPU"
+          ? "CPU workers share one Modal container. Threads and memory across all workers determine its resources."
+          : `${gpu?.memoryGiB ?? 48} GB GPU · CPU and RAM are provisioned when this workspace is deployed. One worker is fixed to the single GPU.`,
         workers: 1,
         threadsPerWorker: resources.cpu,
         memoryPerWorkerGiB: resources.memoryGiB,
-        allowWorkers: false,
+        allowWorkers: form.modal_gpu === "CPU",
         allowThreads: true,
         allowMemory: true,
         allowLocalRuntime: false,
@@ -1049,8 +1056,7 @@ function RunForm({ onPreparing, reuse, schema, hardware, samples, samplesLoading
   const [preparedSample, setPreparedSample] = useState<PreparedSample | null>(null);
   const [sampleMessage, setSampleMessage] = useState("");
   const connectionSequence = useRef(0);
-  const modalGpuChosenByUser = useRef(false);
-  const remoteDeviceChosenByUser = useRef(false);
+  const modalDeviceChosenByUser = useRef(false);
   const connectionBusy = modalDeploying || remoteChecking;
   const invalidateConnection = () => {
     connectionSequence.current += 1;
@@ -1060,11 +1066,13 @@ function RunForm({ onPreparing, reuse, schema, hardware, samples, samplesLoading
     setModalWorkspaceIssue(false);
   };
   const set = <K extends keyof RunFormState>(key: K, value: RunFormState[K]) => {
-    if (key === "remote_hardware") remoteDeviceChosenByUser.current = true;
     if (["execution_target", "remote_endpoint", "modal_gpu"].includes(key)) {
       invalidateConnection();
     }
-    setForm((current) => ({ ...current, [key]: value }));
+    setForm((current) => ({
+      ...current, [key]: value,
+      ...(key === "modal_gpu" ? { remote_hardware: modalHardware(String(value)) } : {}),
+    }));
   };
 
   const refreshExecutionConfigurations = async () => {
@@ -1086,7 +1094,7 @@ function RunForm({ onPreparing, reuse, schema, hardware, samples, samplesLoading
     setExecutionName(name);
     setForm((current) => {
       const next = { ...current, ...configuration.settings };
-      if (next.execution_target === "remote") next.remote_hardware = "cuda:0";
+      if (next.execution_target === "remote") next.remote_hardware = modalHardware(next.modal_gpu);
       const changedOrigin = ["execution_target", "remote_endpoint"].some((key) => current[key as keyof RunFormState] !== next[key as keyof RunFormState]);
       return { ...next, ...(changedOrigin ? { modal_api_key: "" } : {}),
         num_retry_cluster_connection: configuration.settings.num_retry_cluster_connection ?? "", cluster_config: "" };
@@ -1183,18 +1191,14 @@ function RunForm({ onPreparing, reuse, schema, hardware, samples, samplesLoading
   const hasExternalWorkers = form.execution_target === "local" && Boolean(form.dask_worker_hosts.trim());
   const modalWorkspaceSelected = form.execution_target === "remote";
   const selectedRemoteHardware = remote?.hardware.devices.find((item) => item.id === form.remote_hardware);
-  const deviceError = modalWorkspaceSelected && form.remote_hardware !== "cuda:0"
-    ? "This Modal workspace runs on cuda:0. Select its GPU device before starting."
+  const deviceError = modalWorkspaceSelected && form.modal_gpu === "CPU" && form.splat_implementation !== "none"
+    ? "Gaussian splatting requires a GPU. Choose No splats for CPU-only reconstruction."
     : !hasExternalWorkers && form.execution_target === "remote" && remote && (!selectedRemoteHardware || (selectedRemoteHardware.status && selectedRemoteHardware.status !== "available"))
       ? "Choose an available device on the remote machine before starting."
       : !hasExternalWorkers && form.execution_target === "local" && hardware && (!selectedHardware || (selectedHardware.status && selectedHardware.status !== "available"))
         ? "Choose an available device on this machine before starting."
         : "";
 
-  useEffect(() => {
-    if (!modalWorkspaceSelected || loadedExecution.current || remoteDeviceChosenByUser.current) return;
-    setForm((current) => current.remote_hardware === "cuda:0" ? current : { ...current, remote_hardware: "cuda:0" });
-  }, [modalWorkspaceSelected]);
   const machineProfile = advancedMachineProfile(form, hardware, selectedHardware);
   const selectedSample = samples.find((item) => item.id === form.sample_id);
   const datasetAnalysis = inputMode === "sample"
@@ -1213,10 +1217,13 @@ function RunForm({ onPreparing, reuse, schema, hardware, samples, samplesLoading
     form.splat_implementation,
     form.run_mvs,
   ].join(":");
-  const modalGpuOptions = MODAL_GPU_CHOICES.map((item) => ({
-    ...item,
-    label: item.id === modalGpuRecommendation?.gpu.id ? `${item.label} · Suggested` : item.label,
-  }));
+  const modalDeviceOptions = [
+    { id: "CPU", label: "CPU only" },
+    ...MODAL_GPU_CHOICES.map((item) => ({
+      ...item,
+      label: item.id === modalGpuRecommendation?.gpu.id ? `${item.label} · Suggested` : item.label,
+    })),
+  ];
   const useDeployedModalWorkspace = (gpu: string) => {
     const gpuInfo = MODAL_GPU_CHOICES.find((item) => item.id === gpu);
     const workspace: RemoteWorkspace = {
@@ -1225,12 +1232,12 @@ function RunForm({ onPreparing, reuse, schema, hardware, samples, samplesLoading
       hardware: {
         summary: `Modal ${gpu} workspace`,
         devices: [{
-          id: "cuda:0",
-          kind: "cuda",
+          id: modalHardware(gpu),
+          kind: gpu === "CPU" ? "cpu" : "cuda",
           label: `Modal ${gpu}`,
-          details: "NVIDIA CUDA GPU · starts with the first reconstruction",
+          details: "Worker starts with the first reconstruction",
           memory: gpuInfo ? `${gpuInfo.memoryGiB} GB` : undefined,
-          supports_gaussian_splatting: true,
+          supports_gaussian_splatting: gpu !== "CPU",
         }],
       },
     };
@@ -1240,7 +1247,7 @@ function RunForm({ onPreparing, reuse, schema, hardware, samples, samplesLoading
 
   useEffect(() => {
     if (form.execution_target !== "remote") return;
-    if (!modalGpuRecommendation || loadedExecution.current || modalGpuChosenByUser.current || connectionBusy) return;
+    if (!modalGpuRecommendation || loadedExecution.current || modalDeviceChosenByUser.current || connectionBusy) return;
     if (form.modal_gpu === modalGpuRecommendation.gpu.id) return;
     set("modal_gpu", modalGpuRecommendation.gpu.id);
     if (form.remote_endpoint) {
@@ -1267,8 +1274,8 @@ function RunForm({ onPreparing, reuse, schema, hardware, samples, samplesLoading
       : selectedSample.prepared ? "Cached and ready" : "Will download when the run starts");
   }, [form.execution_target, selectedSample, preparedSample?.path]);
 
-  const updateModalGpu = (value: string) => {
-    modalGpuChosenByUser.current = true;
+  const updateModalDevice = (value: string) => {
+    modalDeviceChosenByUser.current = true;
     set("modal_gpu", value);
     setRemote(null);
     setModalWorkspaceIssue(Boolean(form.remote_endpoint));
@@ -1329,11 +1336,14 @@ function RunForm({ onPreparing, reuse, schema, hardware, samples, samplesLoading
         status: "running",
         phase: "verifying",
         stage: "Starting and verifying the Modal workspace",
-        log_tail: [...deployment.log_tail, `Registered endpoint ${deployment.endpoint}`, "Checking the CPU control service; the GPU remains off until a run starts…"],
+        log_tail: [...deployment.log_tail, `Registered endpoint ${deployment.endpoint}`, "Checking the control service before starting the worker…"],
       });
       setRemoteChecking(true);
       try {
-        await inspectRemote(deployment.endpoint, deployment.api_key, sequence);
+        const workspace = await inspectRemote(deployment.endpoint, deployment.api_key, sequence);
+        if (!workspace.hardware.devices.some((device) => device.id === form.remote_hardware && (!device.status || device.status === "available"))) {
+          throw new Error("The deployed worker does not match the selected Modal device.");
+        }
         if (sequence !== connectionSequence.current) return;
       } catch (reason) {
         if (sequence !== connectionSequence.current) return;
@@ -1359,7 +1369,7 @@ function RunForm({ onPreparing, reuse, schema, hardware, samples, samplesLoading
         log_tail: [
           ...deployment.log_tail,
           `Registered endpoint ${deployment.endpoint}`,
-          "Workspace health check passed. The Modal GPU is ready.",
+          "Workspace health check passed. The Modal worker is ready.",
         ],
       });
       setModalWorkspaceIssue(false);
@@ -1622,7 +1632,7 @@ function RunForm({ onPreparing, reuse, schema, hardware, samples, samplesLoading
     </div><aside className="compute-column">
     <Section number="03" title="Choose where to run" subtitle="Use this machine or connect your own remote compute." active>
       <div className="compute-choices" id="computeTarget" role="group" aria-label="Compute destination">
-        {[{id: "local", label: "This computer", detail: "Use the hardware available here", icon: <Cpu size={22}/>}, {id: "modal", label: "Modal cloud", detail: "Connect once. GPU setup is automatic.", icon: <Server size={22}/>}].map((choice) => <button type="button" key={choice.id} aria-pressed={choice.id === (form.execution_target === "local" ? "local" : "modal")} disabled={busy || connectionBusy} onClick={() => { invalidateConnection(); setForm((current) => ({...current, execution_target: choice.id === "local" ? "local" : "remote", remote_hardware: choice.id === "modal" ? "cuda:0" : current.remote_hardware})); }}>{choice.icon}<span><strong>{choice.label}</strong><small>{choice.detail}</small></span><span className="choice-dot"/></button>)}
+        {[{id: "local", label: "This computer", detail: "Use the hardware available here", icon: <Cpu size={22}/>}, {id: "modal", label: "Modal cloud", detail: "Run on a CPU or GPU.", icon: <Server size={22}/>}].map((choice) => <button type="button" key={choice.id} aria-pressed={choice.id === (form.execution_target === "local" ? "local" : "modal")} disabled={busy || connectionBusy} onClick={() => { invalidateConnection(); setForm((current) => ({...current, execution_target: choice.id === "local" ? "local" : "remote", remote_hardware: choice.id === "modal" ? modalHardware(current.modal_gpu) : current.remote_hardware})); }}>{choice.icon}<span><strong>{choice.label}</strong><small>{choice.detail}</small></span><span className="choice-dot"/></button>)}
       </div>
       {form.execution_target === "local" && form.splat_implementation !== "none" && hardware && !hardware.devices.some((device) => device.supports_gaussian_splatting && (!device.status || device.status === "available")) && <HardwareWarning hardware={hardware} onUseRemote={() => set("execution_target", "remote")}/>}
       {hasExternalWorkers && <>
@@ -1641,8 +1651,8 @@ function RunForm({ onPreparing, reuse, schema, hardware, samples, samplesLoading
             {account?.code && <p>Verification code: <strong>{account.code}</strong></p>}
             {account?.error && <p className="job-error" role="alert">{account.error}</p>}
             {account?.status === "error" && <button type="button" className="text-button" onClick={() => void connectAccount(true)}>Sign in again in browser</button>}
-            <SelectField label="GPU" value={form.modal_gpu} options={modalGpuOptions} onChange={updateModalGpu} disabled={busy || connectionBusy}/><p className="field-help">The suggested GPU is a starting point based on image count and settings. Increase memory if your scene needs it.</p>
-            <p className="field-help">One GPU per run. Your Modal account is billed for compute used. Stop the experiment here to cancel it.</p>
+            <SelectField label="Modal device" value={form.modal_gpu} options={modalDeviceOptions} onChange={updateModalDevice} disabled={busy || connectionBusy}/><p className="field-help">{form.modal_gpu === "CPU" ? "Use a CPU-compatible pipeline such as SIFT with No splats. No GPU is allocated." : "The suggested GPU is based on image count and settings. Modal requires a payment method for GPUs."}</p>
+            <p className="field-help">Your Modal account is billed for compute used. Stop the experiment here to cancel it.</p>
             {modalDeployment && <ModalDeploymentProgress deployment={modalDeployment} onCancel={stopModalDeployment} onExpand={() => setModalLogExpanded(true)}/>}
             {modalDeployment && modalLogExpanded && <ModalDeploymentDialog deployment={modalDeployment} onCancel={stopModalDeployment} onClose={() => setModalLogExpanded(false)}/>}
             {remoteMessage && <p className="field-help" role="status">{remoteMessage}</p>}
@@ -2060,7 +2070,7 @@ function pipelineStatusMessage(job: Job, live: LiveState | null): string {
       : "GTSFM: Initializing Gaussian optimization…";
   }
   if (live?.message) return live.message;
-  if (job.status === "queued") return job.remote ? "Waiting for the Modal GPU worker…" : "Waiting for the reconstruction worker…";
+  if (job.status === "queued") return job.remote ? "Waiting for the Modal worker…" : "Waiting for the reconstruction worker…";
   const latestStatus = [...(job.log_tail || [])].reverse().find((line) => /GTSFM|partition|VGGT|Gaussian|splat/i.test(line));
   return latestStatus?.replace(/^.*?\b(?:DEBUG|INFO|WARNING|ERROR|CRITICAL):\s*/, "") || "GTSFM: Preparing the reconstruction pipeline…";
 }
