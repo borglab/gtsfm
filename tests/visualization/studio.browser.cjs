@@ -555,3 +555,22 @@ test('switching experiments during a geometry download does not leave a false lo
  await page.waitForFunction(()=>window.gtsfmViewer.getState().points===1&&!window.gtsfmViewer.isBusy());
  assert.equal(await page.locator('.experiment-detail .job-error').count(),0);
 });
+
+test('H toggles the full viewport and Escape restores the same reconstruction', async t => {
+  const page = await pageFor(t);
+  await completedExperiment(page, {photos:true, splats:false});
+  await page.waitForFunction(() => window.gtsfmViewer.getState().cameras === 1);
+  const canvas = page.locator('#renderCanvas');
+  const original = await canvas.boundingBox();
+  await page.keyboard.press('h');
+  await page.waitForFunction(() => document.querySelector('#renderCanvas').clientWidth === innerWidth);
+  assert.deepEqual(await canvas.boundingBox(), {x:0, y:0, ...page.viewportSize()});
+  const alpha = await page.evaluate(() => window.gtsfmViewer.camera.alpha);
+  await page.keyboard.press('f');
+  await page.waitForFunction(start => Math.cos(window.gtsfmViewer.camera.alpha - start) < -0.99, alpha);
+  await page.keyboard.press('r');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#renderCanvas').classList.contains('clean-view'));
+  assert.deepEqual(await canvas.boundingBox(), original);
+  assert.equal(await page.evaluate(() => window.gtsfmViewer.getState().cameras), 1);
+});

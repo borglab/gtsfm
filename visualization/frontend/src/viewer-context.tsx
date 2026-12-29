@@ -131,7 +131,23 @@ export function useViewerBusy() {
 /** Mount independently of API requests; release the complete renderer on unmount. */
 export function ViewerCanvas() {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const { setViewer } = useViewerApi();
+  const { viewer, setViewer } = useViewerApi();
+  const [cleanView, setCleanView] = useState(false);
+  useEffect(() => {
+    function toggleCleanView(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.target instanceof HTMLElement &&
+          (event.target.isContentEditable || event.target.closest("input, textarea, select, [role=dialog]"))) return;
+      if (event.key === "Escape") setCleanView(false);
+      if (event.key.toLowerCase() !== "h" || !canvas.current?.getClientRects().length) return;
+      if (!viewer || viewer.getState().mode === "idle") return;
+      event.preventDefault();
+      setCleanView(value => !value);
+      canvas.current.focus({ preventScroll: true });
+    }
+    window.addEventListener("keydown", toggleCleanView);
+    return () => window.removeEventListener("keydown", toggleCleanView);
+  }, [viewer]);
   useEffect(() => {
     let instance: ViewerApi | null = null;
     const start = () => {
@@ -154,5 +170,6 @@ export function ViewerCanvas() {
       setViewer(null);
     };
   }, [setViewer]);
-  return <canvas id="renderCanvas" ref={canvas} aria-label="3D reconstruction. Drag to orbit, scroll to zoom." />;
+  return <canvas id="renderCanvas" ref={canvas} className={cleanView ? "clean-view" : undefined}
+    aria-label="3D reconstruction. Drag to orbit, scroll to zoom. Press H to toggle clean view." />;
 }

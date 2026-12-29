@@ -311,3 +311,10 @@ fieldset.run-body {border:0; margin:0; padding:0 0 36px; min-width:0;}
 @media(max-width:760px) {.run-footer-copy>strong {display:block; line-height:1.35;} .run-footer-copy>span {line-height:1.35;}}
 #runForm .folder-remove,#runForm .catalog-sync,#hud .viewer-gesture-hint,#hud .display-settings-body label,#hud .display-settings-body select {font-size:16px; line-height:1.5;}
 #runForm .folder-remove {min-height:40px;}
+
+/* Keep the live canvas mounted so a clean screenshot retains the camera pose. */
+#renderCanvas.clean-view {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+}

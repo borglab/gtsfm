@@ -63,7 +63,7 @@ export function ViewerToolbar() {
         id="overviewBtn"
         className="hud-scene-only"
         disabled={!viewer}
-        title="Frame the main reconstruction and cameras"
+        title="Reset the view (R)"
         onClick={() => viewer?.frameScene()}
       >
         Overview
@@ -86,7 +86,9 @@ export function ViewerToolbar() {
       >
         <ChevronRight size={14} />
       </button>
-      <span className="viewer-gesture-hint">Drag to orbit · Scroll to zoom</span>
+      <span className="viewer-gesture-hint" title="R resets the view, F flips front/back, T flips top/bottom">
+        Drag to orbit · Scroll to zoom · H for clean view
+      </span>
       <details className="display-settings"><summary><SlidersHorizontal size={14}/> Display</summary><div className="display-settings-body">
       <label className="background-control">
         BG{" "}

@@ -34,7 +34,7 @@ test('source XY plane is horizontal and positive source Z points up', () => {
   close(points[0].z, 3);
 });
 
-test('Z-up conversion preserves photo projection and frustum corners for a rolled camera', () => {
+test('Z-up conversion preserves photo projection and frustum corners for a rolled camera', async () => {
   const v = fixture();
   // Independent COLMAP world->camera rotation from a unit quaternion.
   const [w, x, y, z] = [0.8, 0.2, -0.3, 0.4].map(a => a / Math.sqrt(0.93));
@@ -46,7 +46,7 @@ test('Z-up conversion preserves photo projection and frustum corners for a rolle
   const C = [3, 4, 5];
   const t = R.map(row => -row.reduce((sum, value, i) => sum + value*C[i], 0));
   const cameraPointToWorld = p => C.map((c, i) => c + R.reduce((sum, row, j) => sum + row[i]*p[j], 0));
-  v.cameras = v._parseCams(`7 ${w} ${x} ${y} ${z} ${t.join(' ')} 1 rolled.jpg\n\n`);
+  v.cameras = await v._parseCams(`7 ${w} ${x} ${y} ${z} ${t.join(' ')} 1 rolled.jpg\n\n`);
   const cam = v.cameras[0];
   cam.intrinsics = { width: 800, height: 600, fx: 400, fy: 400, cx: 400, cy: 300 };
   v._autoFrame();
@@ -94,8 +94,8 @@ test('splat mesh transforms positions and anisotropic axes into the same Z-up fr
   }
 });
 
-test('COLMAP parsing retains spaced names, skips empty/negative observations and resolves intrinsics', () => {
-  const cameras = proto._parseCams('# header\n7 1 0 0 0 0 0 0 3 first photo.jpg\n\n8 1 0 0 0 0 0 0 4 second.jpg\n-2.0 3.0 -1\n');
+test('COLMAP parsing retains spaced names, skips empty/negative observations and resolves intrinsics', async () => {
+  const cameras = await proto._parseCams('# header\n7 1 0 0 0 0 0 0 3 first photo.jpg\n\n8 1 0 0 0 0 0 0 4 second.jpg\n-2.0 3.0 -1\n');
   assert.equal(cameras.length, 2);
   assert.equal(cameras[0].name, 'first photo.jpg');
   assert.equal(cameras[1].cameraId, 4);
@@ -104,10 +104,10 @@ test('COLMAP parsing retains spaced names, skips empty/negative observations and
   assert.equal(k.get(4).fy, 410);
 });
 
-test('first camera uses reconstructed position, forward direction, roll and field of view', () => {
+test('first camera uses reconstructed position, forward direction, roll and field of view', async () => {
   const v = fixture();
   const q = Math.sqrt(0.5);
-  v.cameras = v._parseCams(`7 ${q} 0 ${q} 0 1 2 3 3 frame.jpg\n\n`);
+  v.cameras = await v._parseCams(`7 ${q} 0 ${q} 0 1 2 3 3 frame.jpg\n\n`);
   v.cameras[0].intrinsics = { width: 800, height: 600, fx: 400, fy: 400, cx: 400, cy: 300 };
   v._autoFrame();
   v.camera.getViewMatrix(true);
@@ -131,7 +131,8 @@ test('all frustums share one wireframe mesh and photo corners respect calibratio
   v.cameras = Array.from({ length: 1000 }, (_, i) => ({ name: `${i}.jpg`, center: new BABYLON.Vector3(i * .01, 0, 5), R: BABYLON.Matrix.Identity() }));
   v._createFrusta(v.cameras);
   assert.equal(v.cameraLineMeshes.length, 1);
-  assert.equal(v.scene.meshes.length, 1);
+  assert.equal(v.scene.meshes.length, 2);
+  assert.equal(v.cameraDots.thinInstanceCount, 1000);
   assert.equal(v.cameraLineMeshes[0].getTotalVertices(), 16000);
   const corners = v._imageCorners({ intrinsics: { width: 800, height: 600, fx: 400, fy: 400, cx: 400, cy: 300 } }, 2);
   close(corners[0].x, -2); close(corners[0].y, 1.5); close(corners[2].x, 2); close(corners[2].y, -1.5);
@@ -495,4 +496,43 @@ test('3D points appear before EOF and finish without waiting for camera metadata
     delete sandbox.fetch; delete sandbox.TextDecoder;
     v.engine.dispose();
   }
+});
+
+
+test('distant poses do not inflate markers or renumber photo selections', () => {
+  const v = fixture();
+  const points = Array.from({length: 100}, (_, i) => new BABYLON.Vector3(i / 100, 0, 0));
+  points.push(new BABYLON.Vector3(1e8, 0, 0));
+  v.overviewPointBounds = v._robustBounds(points);
+  v.cameras = [1, 1e8, 2, NaN].map(x => ({center: new BABYLON.Vector3(x, 0, 0), R: BABYLON.Matrix.Identity()}));
+  v._createFrusta(v.cameras);
+  assert.equal(v.cameraDots.thinInstanceCount, 2);
+  assert.equal(v.dotIndices.get(2), 1);
+  assert.equal(v.frustumLines[1].length, 0);
+  assert.equal(v.cameraLineMeshes[0].getTotalVertices(), 32);
+  assert.ok(v._sceneExtent() < 1.1);
+  v.engine.dispose();
+});
+
+test('automatic alignment preserves handedness and overview resets to the photographer side', () => {
+  const v = fixture();
+  v.mode = 'scene';
+  const tilt = BABYLON.Matrix.RotationX(0.4);
+  v.cameras = [0, 0.1, -0.1].map(x => ({center: new BABYLON.Vector3(x, -1, 1), R: tilt}));
+  v.overviewPointBounds = v._robustBounds([BABYLON.Vector3.One(), BABYLON.Vector3.One().negate()]);
+  const rotation = v._sceneUpRotation();
+  close(rotation.determinant(), 1);
+  close(BABYLON.Vector3.TransformNormal(BABYLON.Vector3.Up(), tilt.multiply(rotation)).y, 1);
+  v.frameScene();
+  assert.ok(v.camera.position.z > 0);
+  close(v.camera.beta, Math.PI / 3);
+  const initial = v.camera.position.clone();
+  const key = key => v._handleShortcut({key, preventDefault() {}});
+  key('f');
+  assert.ok(v.camera.position.z < 0);
+  key('t');
+  assert.ok(v.camera.position.y < 0);
+  key('r');
+  assert.ok(v.camera.position.equalsWithEpsilon(initial, 1e-5));
+  v.engine.dispose();
 });
