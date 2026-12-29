@@ -138,11 +138,12 @@ dask-report.html
 
 # Third party model code
 thirdparty/models/
-thirdparty/patchmatchnet/checkpoints/
-thirdparty/SuperGluePretrainedNetwork/models/weights/
-thirdparty/hloc/weights/VGG16-NetVLAD-Pitts30K.mat
-thirdparty/vggt/weights/model.pt
+thirdparty/**/checkpoints/
+thirdparty/**/weights/
+thirdparty/**/*.pt
 thirdparty/**/*.pth
+thirdparty/**/*.ckpt
+thirdparty/**/*.safetensors
 thirdparty/**/*.index
 thirdparty/**/*.data*
 

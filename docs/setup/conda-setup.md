@@ -36,13 +36,13 @@ conda activate gtsfm-v1
 
 If you already have a compatible environment, activate it instead. Use `python --version` to check that it runs Python 3.12.x. Keep the environment activated for the commands below, and activate it again in new terminals.
 
-This guide installs dependencies from `pyproject.toml` rather than the separate `environment_*.yml` recipes. Those recipes pin PyTorch 2.5.1 and are not identical to the package metadata. The examples below use PyTorch 2.7.1.
+The commands below use `pyproject.toml`. The [Linux YAML recipes](#linux-yaml-recipes) provide an alternative for running directly from the checkout.
 
 ### Select PyTorch
 
 pip does not use the PyTorch indexes in `[tool.uv.sources]`. To choose a specific build, install PyTorch before GTSFM. These examples use PyTorch 2.7.1 and torchvision 0.22.1, which satisfy the project's version constraints. Choose one command for your platform; see the [official PyTorch commands](https://pytorch.org/get-started/previous-versions/#v271).
 
-Linux with an NVIDIA GPU and a driver supporting CUDA 12.8:
+Linux with an NVIDIA GPU and a driver supporting CUDA 12.8 (required for Blackwell GPUs with this PyTorch version):
 
 ```bash
 python -m pip install torch==2.7.1 torchvision==0.22.1 \
@@ -76,7 +76,7 @@ This installs the `gtsfm` command inside the active Conda environment. No separa
 
 ### Set up a development environment
 
-Use an editable installation so Python source changes are available without reinstalling:
+Use an editable installation to run from the checkout and use locally downloaded checkpoints. Python source changes are available without reinstalling.
 
 ```bash
 python -m pip install -e .
@@ -113,15 +113,40 @@ gtsfm execute -- --dataset_dir /path/to/data --config_name vggt --loader olsson
 
 Use this CLI in the active Conda environment. The repository `./run` wrapper automatically invokes uv if it is installed, which can select a different environment. See the [usage guide](../../README.md#usage-guide-running-3d-reconstruction) for reconstruction options and model-weight setup.
 
-## Optional GPU dependencies
+## Linux YAML recipes
 
-The `complete` extra adds xformers on Linux. The `multi-gpu` extra adds Dask CUDA scheduling packages. Neither is required simply to use a single CUDA GPU. From the repository root, install the extras you need:
+From a checkout with initialized submodules, choose one recipe. Both create an environment named `gtsfm-v1` by default. Use `-n` to select another name if necessary.
 
 ```bash
+# NVIDIA GPU with CUDA 12.8 support
+conda env create -f environment_linux.yml
+
+# Or CPU-only on Linux x86_64
+conda env create -f environment_linux_cpuonly.yml
+```
+
+These recipes install dependencies, including the appropriate PyTorch build. Run the CLI from the repository root using the active environment's Python.
+
+```bash
+conda activate gtsfm-v1
+python -m pip check
+python -m gtsfm.cli hardware
+python -m gtsfm.cli run
+```
+
+## Optional GPU dependencies
+
+The `complete` extra adds xformers on Linux. The `multi-gpu` extra adds Dask CUDA scheduling packages. Neither is required for a single CUDA GPU.
+
+The pinned xformers version requires PyTorch 2.7.0. For `complete` on CUDA 12.8, select this matching pair before installing the extra so pip retains CUDA 12.8 support.
+
+```bash
+python -m pip install torch==2.7.0 torchvision==0.22.0 \
+  --index-url https://download.pytorch.org/whl/cu128
 python -m pip install '.[complete]'
 ```
 
-or:
+For Dask CUDA scheduling alone, use:
 
 ```bash
 python -m pip install '.[multi-gpu]'

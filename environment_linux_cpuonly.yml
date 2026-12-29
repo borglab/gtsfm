@@ -34,6 +34,8 @@ dependencies:
   - nodejs
   - numpy=2.2.6
   - open3d
+  - ipywidgets>=8.0.4
+  - configargparse  # Required by the conda-forge Open3D package.
   - pandas=2.3.3
   - pillow>=12.3.0
   - scikit-learn

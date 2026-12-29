@@ -48,25 +48,25 @@ git submodule update --init --recursive
 | uv | Isolated command-line tool, or an editable `.venv` for development | [uv setup](docs/setup/uv-setup.md) |
 | Conda | Named environment with GTSFM installed using pip | [Conda setup](docs/setup/conda-setup.md) |
 
-For an isolated uv tool installation:
+To run GTSFM directly from your checkout with uv, use:
 
 ```bash
-uv tool install --python 3.12 .
+uv sync --python 3.12
+uv run gtsfm hardware
 ```
 
-For a new Conda environment:
+To create a Conda environment, run:
 
 ```bash
 conda create -n gtsfm-v1 python=3.12 pip
 conda activate gtsfm-v1
-python -m pip install .
 ```
 
-The guides cover development installation and GPU dependencies. For Conda, select the appropriate [PyTorch build](docs/setup/conda-setup.md#select-pytorch) before installing GTSFM if you need a particular CUDA or CPU build.
+Then [select the PyTorch build for your hardware](docs/setup/conda-setup.md#select-pytorch) and run `python -m pip install -e .`. On Linux with an NVIDIA Blackwell GPU, select CUDA 12.8 before installing GTSFM. The default PyPI build can detect the GPU but fail to run CUDA kernels.
 
 ### Run GTSFM
 
-After either installation, the commands below work with the installed `gtsfm` tool. Keep `gtsfm-v1` activated for Conda. For a uv development environment, prefix commands with `uv run`.
+Run the commands below from the repository root. With `uv sync`, prefix each command with `uv run`, for example `uv run gtsfm run`. With Conda, keep `gtsfm-v1` activated. The [isolated uv tool](docs/setup/uv-setup.md#install-the-command-line-tool) also provides the `gtsfm` command.
 
 #### Open Studio
 
@@ -134,7 +134,7 @@ native Modal profile. Studio deploys the control service, stages the input
 images, and brings the resulting reconstruction and splats back to the viewer.
 See [Studio execution](docs/setup/studio-execution.md) for setup and verification.
 
-GTSFM Studio is a strict TypeScript React application built with Vite and lightweight Radix UI primitives. Its FastAPI/Uvicorn backend publishes typed OpenAPI documentation at `/docs` and streams job, log, and live-splat state over WebSockets instead of polling the server. Release wheels contain the compiled frontend and local 3D viewer vendor assets, so Node.js and external CDNs are not required to run the installed application. To work on the interface itself, use an editable installation from either setup guide, then start the Python API and Vite development server in separate terminals:
+GTSFM Studio is a strict TypeScript React application built with Vite and lightweight Radix UI primitives. Its FastAPI/Uvicorn backend publishes typed OpenAPI documentation at `/docs` and streams job, log, and live-splat state over WebSockets instead of polling the server. The checkout includes the compiled frontend and 3D viewer assets, so you can run Studio without Node.js or external CDNs. To work on the interface itself, use an editable installation from either setup guide, then start the Python API and Vite development server in separate terminals:
 
 ```bash
 gtsfm run --no-browser
@@ -153,7 +153,7 @@ For a quick hands-on example, check out this Colab notebook [![Colab notebook](h
 
 ## Usage Guide (Running 3D Reconstruction)
 
-Before running reconstruction, if you intend to use modules with pre-trained weights (e.g., **SuperPoint, SuperGlue, or PatchmatchNet**), first download the model weights by running:  
+Model checkpoints stay in the checkout and are excluded from installation packages. Use `uv sync` or an editable Conda installation to use weights from the checkout. For **SuperPoint, SuperGlue, or PatchMatchNet**, download the weights from the repository root before running reconstruction.
 
 ```bash
 bash scripts/download_model_weights.sh

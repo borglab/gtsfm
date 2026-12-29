@@ -49,6 +49,7 @@ dependencies = [
     "networkx",
     "numpy==2.2.6",
     "open3d",
+    "ipywidgets>=8.0.4",  # Required by Open3D on Linux.
     "pandas==2.3.3",
     "pillow>=12.3.0",
     "scikit-learn",
@@ -134,14 +135,14 @@ romav2 = []
 # Requires CUDA-aware hardware and drivers
 multi-gpu = [
     "dask-cuda>=24.8.0 ; sys_platform == 'linux'",
-    "cuda-bindings~=12.0 ; sys_platform == 'linux'",  # keep in sync with multi-gpu
+    "cuda-bindings>=12.9.8,<13 ; sys_platform == 'linux'",  # cuda.core checks this minimum at import time.
 ]
 
 # All optional features combined (for power users and clusters)
 all = [
     "xformers==0.0.30 ; sys_platform == 'linux'",
     "dask-cuda>=24.8.0 ; sys_platform == 'linux'",
-    "cuda-bindings~=12.0 ; sys_platform == 'linux'",  # keep in sync with multi-gpu
+    "cuda-bindings>=12.9.8,<13 ; sys_platform == 'linux'",  # keep in sync with multi-gpu
 ]
 
 # ============================================================================
@@ -204,6 +205,8 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["gtsfm", "visualization", "thirdparty"]
 exclude = [
+    # Local installs build a wheel even when no distribution is published.
+    "weights/", "checkpoints/", "*.pt", "*.pth", "*.ckpt", "*.safetensors", "*.onnx",
     "visualization/frontend/**",
     "thirdparty/**/.github/**",
     "thirdparty/**/assets/**",
@@ -220,6 +223,7 @@ exclude = [
 [tool.hatch.build.targets.sdist]
 include = ["gtsfm", "visualization", "thirdparty", "tests", "README.md", "LICENSE", "pyproject.toml"]
 exclude = [
+    "weights/", "checkpoints/", "*.pt", "*.pth", "*.ckpt", "*.safetensors", "*.onnx",
     "visualization/frontend/node_modules/**",
     "thirdparty/**/.github/**",
     "thirdparty/**/assets/**",

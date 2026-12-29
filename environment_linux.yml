@@ -34,6 +34,8 @@ dependencies:
   - nodejs
   - numpy=2.2.6
   - open3d
+  - ipywidgets>=8.0.4
+  - configargparse  # Required by the conda-forge Open3D package.
   - pandas=2.3.3
   - pillow>=12.3.0
   - scikit-learn
@@ -52,8 +54,10 @@ dependencies:
   - parameterized
   - wget
   - pip:
-      - torch==2.5.1
-      - torchvision==0.20.1
+      # CUDA 12.8 supports Blackwell GPUs. Keep the build explicit to avoid the default CUDA 12.6 wheels.
+      - --extra-index-url https://download.pytorch.org/whl/cu128
+      - torch==2.7.1+cu128
+      - torchvision==0.22.1+cu128
       - kornia>=0.7.3 # Resolve alongside pip's PyTorch instead of pulling a second Conda installation.
       - opencv-python>=4.5.4.60
       - pydegensac
