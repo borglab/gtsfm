@@ -9,11 +9,31 @@ absolute paths to the original machine.
 
 ### One remote machine through SSH
 
-Use this arrangement when you can SSH to Falcon but cannot connect to its
-Dask ports. Studio runs the controller on your Mac. Falcon runs the scheduler
-and all workers. Dask binds to remote loopback and GTSFM forwards scheduler
-traffic and the dashboard over SSH. The client sends data through the
-scheduler because worker loopback addresses are local to Falcon.
+Studio automatically tunnels Dask over SSH when the scheduler and all
+workers use the same SSH alias. For example, enter `falcon` in both
+**Scheduler host** and **SSH worker hosts**. Studio runs the controller on
+your Mac and starts the scheduler and workers on Falcon. GTSFM forwards
+scheduler traffic and the dashboard over SSH, chooses free local ports and
+closes both tunnels when the cluster shuts down.
+
+#### Storage requirements
+
+The SSH tunnels carry Dask traffic. **You must provide the files on both
+machines.** For routine use, mount shared storage at the same absolute path
+on the controller and every worker.
+
+- Both machines must be able to read the dataset, any separate image
+  directory and all loader files at identical absolute paths.
+- Both machines must be able to write to the same results directory. The
+  controller and workers can write different parts of a reconstruction.
+- The checkout paths can differ. Install any required model checkpoints in
+  each checkout. The **Dask temp folder** is local to each worker.
+
+Without a shared filesystem, stage identical inputs at matching paths and
+collect the worker outputs after each run. The example below covers both
+storage options.
+
+#### Run Lund Door from Studio
 
 1. Run `uv sync --locked --python 3.12` in both recursive checkouts. Verify the
    host key and non-interactive login. Replace `/srv/gtsfm` with Falcon's
@@ -23,26 +43,35 @@ scheduler because worker loopback addresses are local to Falcon.
    ssh -o BatchMode=yes falcon 'cd /srv/gtsfm && git rev-parse HEAD && .venv/bin/python -c "import sys, gtsfm, distributed; print(sys.executable, gtsfm.__file__, distributed.__version__)"'
    ```
 
-2. Use shared storage with identical absolute input and output paths on both
-   machines. For a small test without shared storage, stage the bundled Lund
-   Door dataset in a unique directory. Run these commands on the Mac from the
-   checkout. Keep the printed path for the next steps.
+2. From the checkout on your Mac, choose **one** storage option.
+
+   **Shared storage.** Replace `/shared` with the mount point on both machines.
+
+   ```bash
+   run_dir=$(mktemp -d /shared/gtsfm-lund.XXXXXXXX)
+   cp -R tests/data/set1_lund_door "$run_dir/dataset"
+   ```
+
+   **Staged copies.** Create matching directories and copy the dataset to Falcon.
 
    ```bash
    run_dir=$(mktemp -d /tmp/gtsfm-lund.XXXXXXXX)
-   echo "$run_dir"
    ssh falcon "mkdir -m 700 '$run_dir'"
    cp -R tests/data/set1_lund_door "$run_dir/dataset"
    scp -r "$run_dir/dataset" "falcon:$run_dir/"
+   ```
+
+3. Start [Studio](../setup/studio-execution.md#local-persistence-and-native-dask-workers)
+   from the same shell.
+
+   ```bash
+   echo "$run_dir"
    uv run gtsfm run --results "$run_dir/results"
    ```
 
-3. In [Studio](../setup/studio-execution.md#local-persistence-and-native-dask-workers),
-   select local execution and enter the printed path followed by `/dataset`.
-   Type the shared spelling, including `/tmp` on macOS. A file picker may
-   expand it to `/private/tmp`, which Linux generally lacks. Use the same rule
-   for a separate images directory and any loader files. Put required model
-   checkpoints in each checkout before running models that need them.
+   Choose **This computer** and enter the printed path followed by `/dataset`.
+   Use the exact path available on both hosts. For staged copies, enter
+   `/tmp/…` as printed, even if the macOS file picker displays `/private/tmp/…`.
 
    | Studio field | Value |
    | --- | --- |
@@ -58,15 +87,14 @@ scheduler because worker loopback addresses are local to Falcon.
    | Expert Hydra overrides | `image_pairs_generator.global_descriptor=null` |
 
 4. Start the run. Check **Dask live** for a registered worker and use **Open
-   dashboard** while the job runs. GTSFM allocates free local ports
-   independently of the remote ports and closes both forwards with the cluster.
+   dashboard** while the job runs.
    Check `dask_reports/` in the launch directory for HTML reports. Expect 12
    cameras and about 6,141 tracks after bundle adjustment. The retriangulated
    export can contain additional tracks.
 
-5. **Staged copies only** — SSH forwards traffic, while each host writes its
-   own files. The worker writes `results/ba_output` and the controller writes
-   `results/merged_retriangulated`. After completion, run the following in a
+5. **Staged copies only.** For this run, Falcon writes `results/ba_output`
+   and the Mac writes `results/merged_retriangulated`. After completion,
+   collect the worker files before exporting the experiment. Run this in a
    second Mac shell with `run_dir` set to the printed directory. This adds
    worker files to Studio without replacing local files. Refresh the results.
 
@@ -95,8 +123,7 @@ scheduler_options:
 ```
 
 Run the same reconstruction from the checkout using the shared or staged
-directory. For staged copies, collect the worker files from the matching
-`cli` directory after completion.
+directory from step 2.
 
 ```bash
 uv run gtsfm execute -- --cluster_config "$PWD/falcon.yaml" \
@@ -106,14 +133,19 @@ uv run gtsfm execute -- --cluster_config "$PWD/falcon.yaml" \
   --max_resolution 640 image_pairs_generator.global_descriptor=null
 ```
 
+For staged copies, collect the CLI outputs on the Mac after the run.
+
+```bash
+rsync -rt --ignore-existing "falcon:$run_dir/cli/" "$run_dir/cli/"
+```
+
 ### Direct networking and multiple machines
 
 Studio uses [Dask SSHCluster](https://docs.dask.org/en/stable/setup/ssh.html)
-when the scheduler and worker entries use different host names. Use one SSH
-alias consistently to select tunneling on a single machine. To request direct
-networking explicitly, use this expert YAML. Verify SSH access to each host,
-shared paths, and direct Dask connectivity between client, scheduler and
-workers. For different interpreter paths, provide a list in host order.
+when the scheduler and workers use different host names. Each host needs
+SSH access from the controller. The client, scheduler and workers also need
+direct Dask connectivity and the same [storage setup](#storage-requirements).
+For different interpreter paths, provide a list in host order.
 
 ```yaml
 _target_: distributed.SSHCluster
@@ -128,10 +160,8 @@ scheduler_options:
 ```
 
 For this direct configuration, `ssh -N -L 8787:127.0.0.1:8787 falcon` exposes
-[the dashboard](http://127.0.0.1:8787/status) locally. If SSH succeeds but
-the client times out reaching the scheduler address in the log, check Dask
-network reachability separately. Dashboard forwarding covers only HTTP.
-Use the single-machine tunnel above if only SSH is available.
+[the dashboard](http://127.0.0.1:8787/status) locally. This command forwards
+only dashboard HTTP traffic.
 
 ### PostgreSQL tunnel demo
 
