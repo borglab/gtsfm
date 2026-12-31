@@ -5,32 +5,37 @@ dependencies:
   # python essentials
   - python=3.12
   - pip
+  - certifi
   - python-dotenv
+  - filelock>=4.2.1
   # formatting and dev environment
   - black
   - coverage
   - mypy
-  - pylint
+  - pylint>=4.0.9
   - pytest
   - pytest-cov
   - flake8
   - isort
   # dask and related
   - asyncssh
-  - dask=2025.9.1
-  - distributed=2025.9.1
+  - dask=2026.7.1
+  - distributed=2026.7.1
+  - bokeh=3.8.2
+  - tornado=6.6.2
   - lz4=4.4.4
-  - msgpack-python=1.1.1
+  - msgpack-python=1.2.3
   - python-graphviz
+  - toolz=1.1.0
   # core functionality and APIs
-  - hydra-core
+  - hydra-core>=1.3.8
   - matplotlib>=3.5
   - networkx
   - nodejs
   - numpy=2.2.6
-  - open3d
+  - ipywidgets>=8.0.4
   - pandas=2.3.3
-  - pillow>=9.0.0
+  - pillow>=12.3.0
   - scikit-learn
   - scipy
   - seaborn
@@ -47,6 +52,8 @@ dependencies:
   - parameterized
   - wget
   - pip:
+      # The PyPI wheel avoids the conda-forge Open3D/Embree TBB conflict on Apple Silicon.
+      - open3d==0.20.0
       - torch==2.5.1
       - torchvision==0.20.1
       - kornia>=0.7.3 # Resolve alongside pip's PyTorch instead of pulling a second Conda installation.
@@ -56,11 +63,32 @@ dependencies:
       - trimesh[easy]
       - gtsam==4.3.0
       - pydot
-      - bokeh==3.7.* # Dask 2025.9.1 reporting compatibility; keep in sync with pyproject.toml.
-      - tornado==6.5.9 # Match uv; this version is not available on conda-forge.
+      - poselib==2.0.5
       # dust3r/mast3r
       - roma
       - tqdm
       - einops
+      - tensorboard
+      - pyglet<2
       - huggingface-hub[torch]==0.34.4
-      - Flask>=3.0
+      # 3DGS
+      - gsplat==1.5.3
+      - torchmetrics==1.7.3
+      - tyro==0.9.24
+      # Studio
+      - modal>=1.6.3
+      - fastapi>=0.116,<1.0
+      - python-multipart>=0.0.20,<1.0
+      - uvicorn[standard]>=0.35,<1.0
+      # AnySplat
+      - dacite
+      - lightning
+      - sk-video
+      - e3nn
+      - colorspacious
+      - plyfile
+      - imageio==2.37.0
+      - imageio-ffmpeg
+      - visu3d==1.5.3
+      - etils==1.7.0
+      - nbformat==5.10.4

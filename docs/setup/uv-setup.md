@@ -33,7 +33,7 @@ VGGT and other model implementations are bundled from these submodules when GTSF
 
 ## Install GTSFM
 
-Choose one of the following methods.
+Choose one of the following methods. To run directly from the checkout with locally downloaded checkpoints, use [`uv sync`](#set-up-a-development-environment). The isolated tool installs its own copy of the code and excludes model checkpoints.
 
 ### Install the command-line tool
 
