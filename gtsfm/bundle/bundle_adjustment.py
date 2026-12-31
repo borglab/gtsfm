@@ -614,7 +614,7 @@ class BundleAdjustmentOptimizer:
         return result_values, values_trace, weights
 
     def __optimize_factor_graph(
-        self, graph: NonlinearFactorGraph, initial_values: Values, ordering_type: str
+        self, graph: NonlinearFactorGraph, initial_values: Values, ordering_type: str, *, diagonal_damping: bool
     ) -> Tuple[Values, Optional[List[Values]], Optional[NDArray[np.float64]]]:
         """Optimize the factor graph, optionally capturing per-iteration values."""
         start_time = time.time()
@@ -661,6 +661,7 @@ class BundleAdjustmentOptimizer:
         params = gtsam.LevenbergMarquardtParams()
         params.setVerbosityLM("ERROR" if not self._print_summary else "SUMMARY")
         params.setOrderingType(ordering_type)
+        params.setDiagonalDamping(diagonal_damping)
         if self._max_iterations:
             params.setMaxIterations(self._max_iterations)
 
@@ -751,7 +752,11 @@ class BundleAdjustmentOptimizer:
     ) -> Tuple[GtsfmData, Values, float, List[bool]]:
         """Optimize the graph, report errors, and convert `Values` back to `GtsfmData`."""
         initial_values = initial_data.to_values(shared_calib=self._shared_calib)
-        result_values, _, weights = self.__optimize_factor_graph(graph, initial_values, ordering_type)
+        # Preserve two-view constraints for rotation averaging. Multi-view BA needs Hessian-scaled
+        # damping to avoid the zero-cheirality-error minimum.
+        result_values, _, weights = self.__optimize_factor_graph(
+            graph, initial_values, ordering_type, diagonal_damping=not self.is_two_view_ba(initial_data)
+        )
         final_error = graph.error(result_values)
         optimized_data = GtsfmData.from_values(result_values, initial_data, self._shared_calib)
         gnc_valid_mask = [True] * initial_data.number_tracks()
