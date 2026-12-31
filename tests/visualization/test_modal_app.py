@@ -287,3 +287,139 @@ def test_gpu_call_delivered_after_stop_does_not_start_reconstruction(monkeypatch
     )
 
     assert modal_app.gtsfm_gpu_job.local("cold-job", {}) == stopped
+
+
+def test_discover_modal_endpoint_closes_client_on_success_and_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise _discover_modal_endpoint with a real Modal _Client through close() on success and failure."""
+    import asyncio
+    import warnings
+
+    from modal.client import _Client
+    from modal.exception import AuthError
+    from modal_proto import api_pb2
+
+    from visualization.app import _discover_modal_endpoint
+
+    created_clients: list[_Client] = []
+
+    class _FakeStub:
+        def __init__(self, *, fail: bool) -> None:
+            self._fail = fail
+
+        async def AppList(self, _request: api_pb2.AppListRequest) -> api_pb2.AppListResponse:
+            if self._fail:
+                raise AuthError("bad token")
+            return api_pb2.AppListResponse(
+                apps=[
+                    api_pb2.AppListResponse.AppListItem(
+                        app_id="ap-123",
+                        name="gtsfm-studio",
+                        description="gtsfm-studio",
+                        state=api_pb2.APP_STATE_DEPLOYED,
+                    )
+                ]
+            )
+
+        async def AppGetLayout(self, _request: api_pb2.AppGetLayoutRequest) -> api_pb2.AppGetLayoutResponse:
+            return api_pb2.AppGetLayoutResponse(
+                app_layout=api_pb2.AppLayout(
+                    objects=[
+                        api_pb2.Object(
+                            object_id="fu-123",
+                            function_handle_metadata=api_pb2.FunctionHandleMetadata(
+                                function_name="gtsfm_workspace",
+                                web_url="https://example--gtsfm-studio-gtsfm-workspace.modal.run/",
+                            ),
+                        )
+                    ]
+                )
+            )
+
+    def _make_from_credentials(*, fail: bool):
+        async def _from_credentials(token_id: str, token_secret: str) -> _Client:
+            client = _Client("https://modal.test", api_pb2.CLIENT_TYPE_CLIENT, (token_id, token_secret))
+            client._control_plane_stub = _FakeStub(fail=fail)
+            created_clients.append(client)
+            return client
+
+        return staticmethod(_from_credentials)
+
+    monkeypatch.setattr(_Client, "from_credentials", _make_from_credentials(fail=False))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = asyncio.run(_discover_modal_endpoint("ak-test", "as-test"))
+
+    assert result == {
+        "endpoint": "https://example--gtsfm-studio-gtsfm-workspace.modal.run",
+        "app_name": "gtsfm-studio",
+        "function_name": "gtsfm_workspace",
+    }
+    assert created_clients[-1]._closed is True
+    assert not [w for w in caught if w.category.__name__ == "InternalAPIWarning"]
+
+    monkeypatch.setattr(_Client, "from_credentials", _make_from_credentials(fail=True))
+    with pytest.raises(ValueError, match="Modal rejected the token ID or secret."):
+        asyncio.run(_discover_modal_endpoint("ak-bad", "as-bad"))
+    assert created_clients[-1]._closed is True
+
+
+def test_modal_deployment_preserves_profile_and_env_image_builder_version(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Use 2026.10 only as fallback when neither env nor the active Modal profile sets image_builder_version."""
+    from visualization import modal_deployment
+
+    captured_envs: list[dict[str, str]] = []
+
+    class _FakeProcess:
+        stdout = iter(())
+
+        def wait(self) -> int:
+            return 0
+
+    def _fake_popen(_command: list[str], *, env: dict[str, str], **_kwargs) -> _FakeProcess:
+        captured_envs.append(dict(env))
+        return _FakeProcess()
+
+    monkeypatch.setattr(modal_deployment.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(
+        modal_deployment,
+        "source_identity",
+        lambda _root: {"commit": "abc1234", "dirty": False, "fingerprint": "fp-1"},
+    )
+    monkeypatch.delenv("MODAL_IMAGE_BUILDER_VERSION", raising=False)
+    monkeypatch.delenv("MODAL_PROFILE", raising=False)
+
+    manager = modal_deployment.ModalDeploymentManager(lambda *_args: {"endpoint": "https://example.modal.run"})
+
+    def _run_once() -> dict[str, str]:
+        deployment = modal_deployment.ModalDeployment(
+            id="deploy-1", gpu="L4", token_id="ak-test", token_secret="as-test"
+        )
+        manager._run(deployment, tmp_path)
+        return captured_envs[-1]
+
+    # 1. No env var and no Modal config file -> falls back to 2026.10.
+    monkeypatch.setenv("MODAL_CONFIG_PATH", str(tmp_path / "missing.toml"))
+    env_default = _run_once()
+    assert env_default["MODAL_IMAGE_BUILDER_VERSION"] == "2026.10"
+    assert env_default["GTSFM_SOURCE_COMMIT"] == "abc1234"
+    assert env_default["GTSFM_SOURCE_DIRTY"] == "0"
+    assert env_default["GTSFM_SOURCE_FINGERPRINT"] == "fp-1"
+
+    # 2. Active Modal profile specifies image_builder_version -> do not override it via env.
+    config_file = tmp_path / "modal.toml"
+    config_file.write_text(
+        '[default]\nactive = false\n\n[custom]\nactive = true\nimage_builder_version = "2025.06"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("MODAL_CONFIG_PATH", str(config_file))
+    env_profile = _run_once()
+    assert "MODAL_IMAGE_BUILDER_VERSION" not in env_profile
+
+    # 3. Explicit MODAL_IMAGE_BUILDER_VERSION env var -> preserved verbatim.
+    monkeypatch.setenv("MODAL_IMAGE_BUILDER_VERSION", "2025.06")
+    env_explicit = _run_once()
+    assert env_explicit["MODAL_IMAGE_BUILDER_VERSION"] == "2025.06"
