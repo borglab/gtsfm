@@ -37,7 +37,7 @@ dependencies = [
     "dask==2026.7.1",
     "distributed==2026.7.1",
     "lz4==4.4.4",
-    "msgpack==1.2.3",  # Note: msgpack-python in conda, msgpack in PyPI
+    "msgpack==1.2.4",  # Note: msgpack-python in conda, msgpack in PyPI
     "bokeh==3.8.2",  # Upgrade with Distributed and verify performance reports and dashboard shutdown.
     "toolz==1.1.0",
     "tornado==6.6.2",
@@ -155,7 +155,7 @@ dev = [
     "isort",
     "flake8",
     "mypy",
-    "pylint>=4.0.9",
+    "pylint>=4.2.1",
     
     # Testing
     "pytest",
