@@ -892,9 +892,11 @@ def _validate_advanced_hydra_overrides(config_name: str, loader: str, overrides:
 def _ssh_cluster_constructor(spec: Mapping[str, Any], device_env: Mapping[str, str], python: str) -> dict[str, Any]:
     """Build a native Dask SSHCluster constructor for local Studio."""
     hosts = str(spec.get("dask_worker_hosts") or "").split()
+    scheduler = str(spec.get("dask_scheduler_host") or "").strip() or hosts[0]
+    tunnel = all(host == scheduler for host in hosts)
     constructor = {
-        "_target_": "distributed.SSHCluster",
-        "hosts": [str(spec.get("dask_scheduler_host") or hosts[0]).strip(), *hosts],
+        "_target_": "gtsfm.utils.ssh_cluster.TunneledSSHCluster" if tunnel else "distributed.SSHCluster",
+        "hosts": [scheduler, *hosts],
         "remote_python": str(spec.get("dask_worker_python") or python),
         "scheduler_options": {
             "dashboard_address": str(spec.get("dashboard_port") or "127.0.0.1:0"),
@@ -930,7 +932,11 @@ def build_runner_args(
     capabilities = {item["id"]: item["capabilities"] for item in schema["models"]}.get(config_name, {})
     if splat_implementation == "gsplat" and not capabilities.get("iterative_splat"):
         raise ValueError(f"The {config_name} model does not support iterative Gaussian splatting")
-    dataset_dir = Path(str(spec.get("dataset_dir") or "")).expanduser().resolve()
+    # Keep shared mount names intact. For example, /tmp resolves to /private/tmp only on macOS.
+    ssh_workers = bool(str(spec.get("dask_worker_hosts") or "").strip())
+    shared_paths = ssh_workers or bool(spec.get("cluster_config"))
+    dataset_dir = Path(str(spec.get("dataset_dir") or "")).expanduser()
+    dataset_dir = dataset_dir.absolute() if shared_paths else dataset_dir.resolve()
     if not dataset_dir.is_dir():
         raise ValueError(f"Dataset directory does not exist: {dataset_dir}")
     loader = _validate_choice(spec.get("loader"), schema["loaders"], "loader")
@@ -963,7 +969,8 @@ def build_runner_args(
     ):
         images_dir = str(dataset_dir)
     if images_dir:
-        resolved_images = Path(images_dir).expanduser().resolve()
+        image_path = Path(images_dir).expanduser()
+        resolved_images = image_path.absolute() if shared_paths else image_path.resolve()
         if not resolved_images.is_dir():
             raise ValueError(f"Images directory does not exist: {resolved_images}")
         args.extend(["--images_dir", str(resolved_images)])
@@ -1023,6 +1030,9 @@ def build_runner_args(
         if value not in (None, ""):
             args.extend([f"--{field_name}", str(max(0, int(value)))])
     for field_name in ("cluster_config", "dashboard_port", "dask_tmpdir"):
+        if field_name == "dask_tmpdir" and ssh_workers:
+            # Remote scratch belongs only in worker_options.local_directory.
+            continue
         value = str(spec.get(field_name) or "").strip()
         if value:
             args.extend([f"--{field_name}", value])
@@ -1117,7 +1127,7 @@ def build_runner_args(
     args.extend(advanced_overrides)
 
     hardware = str(spec.get("hardware") or "cpu")
-    if str(spec.get("dask_worker_hosts") or "").strip():
+    if ssh_workers:
         # A CPU login/control node need not expose the workers' accelerators.
         # Dask's Nanny receives the explicit device binding below; the workers
         # validate their CUDA runtime when the pipeline starts.
@@ -1193,7 +1203,8 @@ class JobManager:
     """Own subprocesses started by one browser workspace process."""
 
     def __init__(self, results_root: Path, *, restore_history: bool = True) -> None:
-        self.results_root = results_root.resolve()
+        self._runner_root = results_root.expanduser().absolute()
+        self.results_root = self._runner_root.resolve()
         self.results_root.mkdir(parents=True, exist_ok=True)
         self.runtime_root = self.results_root / ".gtsfm"
         self.runtime_root.mkdir(parents=True, exist_ok=True)
@@ -1439,8 +1450,12 @@ class JobManager:
                 str(steps),
             ]
         else:
-            args, device_env = build_runner_args(spec, run_root)
+            # Use the shared spelling for Dask, but keep canonical paths for local file serving.
             hosts = str(spec.get("dask_worker_hosts") or "").split()
+            runner_root = run_root
+            if hosts or spec.get("cluster_config"):
+                runner_root = self._runner_root / run_root.relative_to(self.results_root)
+            args, device_env = build_runner_args(spec, runner_root)
             if hosts:
                 if spec.get("cluster_config"):
                     raise ValueError("Choose worker hosts or an expert cluster file, not both")

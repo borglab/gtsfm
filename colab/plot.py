@@ -124,7 +124,7 @@ def plot_camera(
 
 def plot_camera_colmap(fig, image, camera, name=None, **kwargs):
     """Plot a camera frustum from PyCOLMAP objects"""
-    world_t_camera = image.cam_from_world().inverse()
+    world_t_camera = image.cam_from_world.inverse()
     plot_camera(
         fig,
         world_t_camera.rotation.matrix(),
@@ -132,7 +132,7 @@ def plot_camera_colmap(fig, image, camera, name=None, **kwargs):
         camera.calibration_matrix(),
         name=name or str(image.image_id),
         text=str(image),
-        **kwargs
+        **kwargs,
     )
 
 
@@ -156,14 +156,14 @@ def plot_reconstruction(
 ):
     """Plot the 3D points and cameras from a COLMAP reconstruction."""
     # Filter outliers
-    bbs = rec.compute_bounding_box(0.001, 0.999)
+    lower, upper = rec.compute_bounding_box(0.001, 0.999)
     # Filter points, use original reproj error here
     p3Ds = [
         p3D
         for _, p3D in rec.points3D.items()
         if (
-            (p3D.xyz >= bbs.min).all()
-            and (p3D.xyz <= bbs.max).all()
+            (p3D.xyz >= lower).all()
+            and (p3D.xyz <= upper).all()
             and p3D.error <= max_reproj_error
             and p3D.track.length() >= min_track_length
         )
@@ -179,7 +179,13 @@ def plot_reconstruction(
         plot_cameras(fig, rec, color=color, legendgroup=name, size=cs)
 
 
-def plot(colmap_results_folder):
+def plot(colmap_results_folder: str, html: str | None = None) -> None:
+    """Display a reconstruction or save it for a separate notebook kernel.
+
+    Args:
+        colmap_results_folder: Directory containing the COLMAP reconstruction.
+        html: Optional path for a self-contained interactive plot.
+    """
     # Initialize the figure
     fig = init_figure()
 
@@ -189,13 +195,16 @@ def plot(colmap_results_folder):
     # Plot the reconstruction (3D points and cameras)
     plot_reconstruction(fig, reconstruction)
 
-    # Show the plot
-    fig.show()
+    if html:
+        fig.write_html(html)
+    else:
+        fig.show()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Plot COLMAP reconstruction.")
     parser.add_argument("colmap_results_folder", type=str, help="Path to the COLMAP results folder.")
+    parser.add_argument("--html", help="Write the plot to this HTML file instead of opening a browser.")
     args = parser.parse_args()
 
-    plot(args.colmap_results_folder)
+    plot(args.colmap_results_folder, args.html)

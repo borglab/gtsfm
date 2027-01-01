@@ -2,8 +2,8 @@
 
 Use the **Cluster config** field in Studio or the runner's `--cluster_config`
 argument to load a YAML cluster configuration from disk. GTSfM loads
-the file with Hydra/OmegaConf and supports `distributed.LocalCluster` and
-`distributed.SSHCluster` constructor configurations.
+the file with Hydra/OmegaConf and supports `distributed.LocalCluster`, `distributed.SSHCluster` and
+[`gtsfm.utils.ssh_cluster.TunneledSSHCluster`](../deployment/CLUSTER.md#tunnel-configuration-for-the-cli).
 
 ```yaml
 # local-cluster.yaml: Hydra constructor configuration
@@ -22,8 +22,8 @@ The explicit constructor arguments in this file take precedence over Studio's
 manual worker/thread/memory fields. Dask parses memory limits, including `auto`,
 units and zero (unlimited). Omitted arguments use Dask's defaults and runtime
 configuration. Set `local_directory` explicitly when the file must determine
-scratch storage: the legacy `--dask_tmpdir` option still sets Dask's global
-temporary-directory policy.
+scratch storage. The `--dask_tmpdir` option sets Dask's global temporary
+directory only for manual and legacy clusters.
 
 Use **native Dask configuration** for runtime policies. This is a separate file
 from the Hydra constructor configuration above:
@@ -56,8 +56,8 @@ For `SSHCluster`, install compatible versions of GTSfM, its system libraries,
 and Dask on the client, scheduler and workers so each process can import the
 task graph. Keep input paths available on the workers.
 
-The experiment used the repository's Dask/distributed **2025.9.1**, without a
-dependency upgrade. Consult the installed version when newer stable docs differ.
+See [the cluster guide](../deployment/CLUSTER.md) for SSH and Slurm examples.
+Use the Dask version in `uv.lock` when checking constructor options.
 
 - [Dask configuration, YAML and environment variables](https://docs.dask.org/en/stable/configuration.html)
 - [Dask LocalCluster constructor](https://distributed.dask.org/en/stable/api.html#distributed.LocalCluster)

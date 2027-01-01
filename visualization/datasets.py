@@ -43,12 +43,10 @@ def resolve_relative_loader_paths(
             continue
         path = Path(value).expanduser()
         if not path.is_absolute():
-            resolved[name] = str((dataset_dir / path).resolve())
+            resolved[name] = str((dataset_dir / path).absolute())
     if images_dir:
         image_path = Path(images_dir).expanduser()
-        images_dir = (
-            str((dataset_dir / image_path).resolve()) if not image_path.is_absolute() else str(image_path.resolve())
-        )
+        images_dir = str((dataset_dir / image_path).absolute())
     return resolved, images_dir
 
 

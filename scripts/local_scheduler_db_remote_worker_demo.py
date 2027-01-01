@@ -24,88 +24,17 @@ Architecture:
 Author: Zongyue Liu
 """
 
-import atexit
-import os
-import signal
-import socket
-import subprocess
-import time
-from typing import Any, Dict, List
-from functools import partial
 import datetime
-import psycopg2
+import socket
+import time
+from functools import partial
+from typing import Any, Dict
 
 import dask.distributed
-import yaml
+import psycopg2
 from dotenv import load_dotenv
 
-# Load environment variables from .env file at the start
-load_dotenv()
-
-# Global list to track processes - will be populated in main()
-processes: List[subprocess.Popen] = []
-
-
-def check_port_in_use(port: int) -> bool:
-    """Check if a port is in use"""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        return s.connect_ex(("localhost", port)) == 0
-
-
-def kill_process_on_port(port: int) -> bool:
-    """Kill process using the specified port"""
-    try:
-        result = subprocess.run(["lsof", "-i", f":{port}", "-t"], capture_output=True, text=True)
-        pids = result.stdout.strip().split("\n")
-        for pid in pids:
-            if pid:
-                print(f"Killing process {pid} using port {port}")
-                os.kill(int(pid), signal.SIGTERM)
-                time.sleep(1)  # Give process time to terminate
-        return True
-    except Exception as e:
-        print(f"Error killing process on port {port}: {e}")
-        return False
-
-
-def load_config(config_file: str = "gtsfm/configs/local_scheduler_postgres_remote_cluster.yaml") -> Dict[str, Any]:
-    """Load configuration from YAML file and merge with environment variables"""
-    try:
-        with open(config_file, "r") as file:
-            config = yaml.safe_load(file)
-
-        # Override with environment variables if they exist
-        if "SSH_USERNAME" in os.environ:
-            config["username"] = os.environ["SSH_USERNAME"]
-
-        if "database" in config:
-            if "POSTGRES_HOST" in os.environ:
-                config["database"]["host"] = os.environ["POSTGRES_HOST"]
-            if "POSTGRES_PORT" in os.environ:
-                config["database"]["port"] = int(os.environ["POSTGRES_PORT"])
-            if "POSTGRES_DATABASE" in os.environ:
-                config["database"]["database"] = os.environ["POSTGRES_DATABASE"]
-            if "POSTGRES_USER" in os.environ:
-                config["database"]["user"] = os.environ["POSTGRES_USER"]
-            if "POSTGRES_PASSWORD" in os.environ:
-                config["database"]["password"] = os.environ["POSTGRES_PASSWORD"]
-
-        return config
-    except Exception as e:
-        print(f"Error loading configuration: {e}")
-        raise
-
-
-def cleanup() -> None:
-    """Terminate all started processes"""
-    for p in processes:
-        if p and p.poll() is None:  # If the process is still running
-            try:
-                p.terminate()
-                p.wait(timeout=5)
-            except Exception:
-                p.kill()  # Force kill if termination fails
-    print("All processes have been cleaned up.")
+from gtsfm.utils.ssh_tunneling import SSHTunnelManager
 
 
 def initialize_database(db_params: Dict[str, Any]) -> bool:
@@ -117,8 +46,7 @@ def initialize_database(db_params: Dict[str, Any]) -> bool:
         cursor.execute("DROP TABLE IF EXISTS squared_numbers")
 
         # Create the table with all required columns
-        cursor.execute(
-            """
+        cursor.execute("""
         CREATE TABLE squared_numbers (
             id SERIAL PRIMARY KEY,
             original_number INTEGER NOT NULL,
@@ -126,8 +54,7 @@ def initialize_database(db_params: Dict[str, Any]) -> bool:
             worker_name VARCHAR(255),
             processed_time TIMESTAMP
         )
-        """
-        )
+        """)
 
         conn.commit()
         cursor.close()
@@ -188,13 +115,11 @@ def get_results_from_db(db_params: Dict[str, Any]) -> None:
         conn = psycopg2.connect(**db_params)
         cursor = conn.cursor()
 
-        cursor.execute(
-            """
+        cursor.execute("""
             SELECT original_number, squared_number, worker_name, processed_time
             FROM squared_numbers
             ORDER BY original_number
-        """
-        )
+        """)
         db_results = cursor.fetchall()
 
         print("\nResults from PostgreSQL database:")
@@ -210,126 +135,7 @@ def get_results_from_db(db_params: Dict[str, Any]) -> None:
         print(f"Failed to retrieve results from database: {e}")
 
 
-def setup_infrastructure(config: Dict[str, Any]) -> None:
-    """Set up SSH tunnels and start scheduler/workers"""
-    global processes
-
-    # Extract settings from config
-    username = config["username"]
-    scheduler_port = config["scheduler"]["port"]
-    dashboard_port = config["scheduler"]["dashboard"]
-    workers = config["workers"]  # Dict {hostname: port}
-
-    # Database configuration
-    db_params = {
-        "host": config["database"]["host"],
-        "port": config["database"]["port"],
-        "database": config["database"]["database"],
-        "user": config["database"]["user"],
-        "password": config["database"]["password"],
-    }
-
-    # Free ports at the beginning
-    ports_to_check = []
-    # Add worker ports
-    for port in workers.values():
-        ports_to_check.append(int(port))
-    # Add scheduler ports
-    ports_to_check.append(scheduler_port)
-    ports_to_check.append(dashboard_port)
-
-    print(f"Checking ports to free: {ports_to_check}")
-
-    for port in ports_to_check:
-        if check_port_in_use(port):
-            print(f"Port {port} is in use. Attempting to free it...")
-
-            # Try up to 3 times to free the port
-            max_attempts = 3
-            for attempt in range(max_attempts):
-                if not kill_process_on_port(port):
-                    print(f"Failed to free port {port}. Please manually close the application using it.")
-                    raise RuntimeError(f"Port {port} could not be freed")
-
-                time.sleep(3)
-
-                if not check_port_in_use(port):
-                    print(f"Port {port} freed successfully.")
-                    break
-                else:
-                    if attempt < max_attempts - 1:
-                        print(f"Port {port} still in use. Retrying ({attempt+1}/{max_attempts})...")
-                    else:
-                        raise RuntimeError(f"Port {port} is still in use after {max_attempts} attempts")
-
-    # Process each worker - establish SSH tunnels
-    for hostname, worker_port in workers.items():
-        server_address = f"{username}@{hostname}"
-        db_port = str(db_params["port"])
-
-        print(f"Establishing SSH tunnel to {hostname}...")
-        ssh_tunnel_cmd = [
-            "ssh",
-            "-N",
-            "-f",
-            "-R",
-            f"{scheduler_port}:localhost:{scheduler_port}",
-            "-R",
-            f"{db_port}:localhost:{db_port}",
-            "-L",
-            f"{worker_port}:localhost:{worker_port}",
-            server_address,
-        ]
-
-        ssh_tunnel_proc = subprocess.Popen(ssh_tunnel_cmd)
-        processes.append(ssh_tunnel_proc)
-        print(f"SSH tunnel process ID: {ssh_tunnel_proc.pid}")
-        time.sleep(5)
-
-    # Start Dask scheduler
-    print("Starting Dask scheduler...")
-    dask_scheduler_cmd = [
-        "conda",
-        "run",
-        "-n",
-        "gtsfm-v1",
-        "dask-scheduler",
-        "--port",
-        str(scheduler_port),
-        "--dashboard-address",
-        f":{dashboard_port}",
-    ]
-
-    dask_scheduler_proc = subprocess.Popen(dask_scheduler_cmd)
-    processes.append(dask_scheduler_proc)
-    print(f"Dask scheduler process ID: {dask_scheduler_proc.pid}")
-    time.sleep(5)
-
-    # Start Dask workers on remote servers
-    for hostname, worker_port in workers.items():
-        server_address = f"{username}@{hostname}"
-
-        print(f"Starting Dask worker on remote server {hostname}...")
-        remote_cmd = (
-            f"ssh -t {server_address} 'bash -c \""
-            f"export PATH=/home/{username}/miniconda3/bin:$PATH && "
-            f"source /home/{username}/miniconda3/etc/profile.d/conda.sh && "
-            "conda activate gtsfm-v1 && "
-            f"dask-worker tcp://localhost:{scheduler_port} "
-            f"--listen-address tcp://0.0.0.0:{worker_port} "
-            f"--contact-address tcp://localhost:{worker_port}"
-            "\"'"
-        )
-
-        dask_worker_proc = subprocess.Popen(remote_cmd, shell=True)
-        processes.append(dask_worker_proc)
-        print(f"Remote Dask worker process ID: {dask_worker_proc.pid}")
-        time.sleep(5)
-
-    return db_params, scheduler_port
-
-
-def run_test_computation(db_params: Dict[str, Any], scheduler_port: int) -> None:
+def run_test_computation(db_params: Dict[str, Any], scheduler_port: int, worker_count: int) -> None:
     """Run the test computation on the cluster"""
 
     # Create Dask client
@@ -341,12 +147,7 @@ def run_test_computation(db_params: Dict[str, Any], scheduler_port: int) -> None
     # Wait for all workers to connect
     print("[MAIN] Waiting for workers to connect...")
 
-    while len(client.scheduler_info()["workers"]) < 2:
-        print(
-            f"[MAIN] Currently {len(client.scheduler_info()['workers'])} worker(s) connected. Waiting for 2...",
-            flush=True,
-        )
-        time.sleep(1)
+    client.wait_for_workers(worker_count, timeout=60)
     print(f"[MAIN] All {len(client.scheduler_info()['workers'])} workers connected!")
 
     # Initialize the database
@@ -354,7 +155,6 @@ def run_test_computation(db_params: Dict[str, Any], scheduler_port: int) -> None
 
     if not initialize_database(db_params):
         print("[MAIN] Failed to initialize database. Exiting.")
-        cleanup()
         raise RuntimeError("Database initialization failed")
     print("[MAIN] Database initialized successfully")
 
@@ -405,14 +205,12 @@ def run_test_computation(db_params: Dict[str, Any], scheduler_port: int) -> None
     try:
         conn = psycopg2.connect(**db_params)
         cursor = conn.cursor()
-        cursor.execute(
-            """
+        cursor.execute("""
             SELECT worker_name, COUNT(*) as task_count
             FROM squared_numbers
             GROUP BY worker_name
             ORDER BY worker_name
-        """
-        )
+        """)
         worker_stats = cursor.fetchall()
         print("Worker Name    | Tasks Processed")
         print("-" * 40)
@@ -434,26 +232,15 @@ def main() -> None:
 
     print("[MAIN] Starting main function...")
 
-    # Register cleanup function
-    atexit.register(cleanup)
+    load_dotenv()
+    manager = SSHTunnelManager("gtsfm/configs/local_scheduler_postgres_remote_cluster.yaml")
+    worker_count = len(manager.config["workers"])
+    if not worker_count:
+        raise ValueError("Configure at least one remote worker in DASK_WORKERS or the cluster YAML.")
 
     try:
-        # Load configuration
-        print("[MAIN] Loading configuration...")
-
-        config = load_config()
-        print("[MAIN] Configuration loaded")
-
-        # Set up infrastructure
-        print("[MAIN] Setting up infrastructure...")
-
-        db_params, scheduler_port = setup_infrastructure(config)
-        print("[MAIN] Infrastructure setup complete")
-
-        # Run test computation
-        print("[MAIN] Running test computation...")
-
-        run_test_computation(db_params, scheduler_port)
+        scheduler_port = manager.setup_complete_infrastructure()
+        run_test_computation(manager.config["database"], scheduler_port, worker_count)
         print("[MAIN] Test computation complete!")
 
         # Keep main program running until user interrupts
@@ -467,14 +254,8 @@ def main() -> None:
     except KeyboardInterrupt:
         print("\n[MAIN] Termination signal received, cleaning up...")
 
-    except Exception as e:
-        print(f"[MAIN] Error occurred: {e}")
-        import traceback
-
-        traceback.print_exc()
-
-        cleanup()
-        raise
+    finally:
+        manager.cleanup()
 
 
 if __name__ == "__main__":

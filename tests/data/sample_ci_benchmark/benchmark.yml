@@ -29,19 +29,9 @@ jobs:
       run:
         shell: bash -l {0}
 
-    env:
-      PYTHON_VERSION: 3.8
-
     steps:
-      - uses: actions/checkout@v2
-      - name: Cache conda env
-        uses: actions/cache@v2
-        env:
-          # Increase this value to reset cache if environment_linux_cpuonly.yml has not changed
-          CACHE_NUMBER: 0
-        with:
-          path: ~/conda_pkgs_dir
-          key: ${{ runner.os }}-conda-${{ env.CACHE_NUMBER }}-${{hashFiles('environment_linux_cpuonly.yml') }}
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - name: Cache frontend
         uses: actions/cache@v2
         env:
@@ -50,17 +40,8 @@ jobs:
         with:
           path: cache
           key: ${{ matrix.config_dataset_info[0] }}-${{ matrix.config_dataset_info[1] }}-${{ matrix.config_dataset_info[2] }}-${{ matrix.config_dataset_info[6] }}-${{ env.CACHE_NUMBER_FRONTEND }}
-      - uses: conda-incubator/setup-miniconda@v2
-        with:
-          miniconda-version: "latest"
-          activate-environment: gtsfm-v1
-          environment-file: environment_linux_cpuonly.yml
-          python-version: 3.8
-          use-only-tar-bz2: true # IMPORTANT: This needs to be set for caching to work properly!
       - name: Environment setup
-        run: |
-          bash .github/scripts/setup.sh
-          conda info
+        run: bash .github/scripts/setup.sh
       - name: Parse args and prepare dataset, Execute dataset
         run: |
           CONFIG_NAME=${{ matrix.config_dataset_info[0] }}

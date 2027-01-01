@@ -24,54 +24,25 @@ The majority of our code is governed by an MIT license and is suitable for comme
 
 ## Installation
 
-GTSFM requires Python 3.12.x (`>=3.12,<3.13`). Both uv and Conda provide the same GTSFM CLI and Studio interface.
-
-### Prepare the checkout
-
-For a new checkout:
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git. Run GTSFM directly from a checkout on Linux or macOS. uv manages Python 3.12 and installs the locked dependencies into `.venv`.
 
 ```bash
-git clone https://github.com/borglab/gtsfm.git
+git clone --recurse-submodules https://github.com/borglab/gtsfm.git
 cd gtsfm
-```
-
-For an existing checkout, start in its repository root. Initialize the bundled model code before installing:
-
-```bash
-git submodule update --init --recursive
-```
-
-### Choose an installation method
-
-| Method | Environment | Setup guide |
-| --- | --- | --- |
-| uv | Isolated command-line tool, or an editable `.venv` for development | [uv setup](docs/setup/uv-setup.md) |
-| Conda | Named environment with GTSFM installed using pip | [Conda setup](docs/setup/conda-setup.md) |
-
-To run GTSFM directly from your checkout with uv, use:
-
-```bash
-uv sync --python 3.12
+uv sync --locked --python 3.12
 uv run gtsfm hardware
 ```
 
-To create a Conda environment, run:
-
-```bash
-conda create -n gtsfm-v1 python=3.12 pip
-conda activate gtsfm-v1
-```
-
-Then [select the PyTorch build for your hardware](docs/setup/conda-setup.md#select-pytorch) and run `python -m pip install -e .`. On Linux with an NVIDIA Blackwell GPU, select CUDA 12.8 before installing GTSFM. The default PyPI build can detect the GPU but fail to run CUDA kernels.
+For an existing checkout, run `git submodule update --init --recursive` before syncing. See [local setup and GPU options](docs/setup/uv-setup.md), [Falcon and SSH workers](docs/deployment/CLUSTER.md#falcon-and-other-ssh-workers), or [PACE Phoenix and Slurm](docs/deployment/CLUSTER.md#pace-phoenix-and-slurm).
 
 ### Run GTSFM
 
-Run the commands below from the repository root. With `uv sync`, prefix each command with `uv run`, for example `uv run gtsfm run`. With Conda, keep `gtsfm-v1` activated. The [isolated uv tool](docs/setup/uv-setup.md#install-the-command-line-tool) also provides the `gtsfm` command.
+Run these commands from the repository root.
 
 #### Open Studio
 
 ```bash
-gtsfm run
+uv run gtsfm run
 ```
 
 The browser opens automatically and provides dataset, model, splat implementation, hardware, and advanced configuration controls. Input can be supplied by dragging in your own folder or selecting a curated GTSFM GitHub sample; sample scenes automatically apply the matching loader and recommended settings and are cached after their first download. The workspace also manages runs, shows logs, visualizes iterative Gaussian optimization, and opens final reconstructions in the built-in 3D viewer. Completed splats can be downloaded as `.ply` files from either Activity or Results.
@@ -79,15 +50,15 @@ The browser opens automatically and provides dataset, model, splat implementatio
 The equivalent terminal workflow remains available:
 
 ```bash
-gtsfm execute -- --dataset_dir /path/to/data --config_name vggt --loader olsson
+uv run gtsfm execute -- --dataset_dir /path/to/data --config_name vggt --loader olsson
 ```
 
 Useful application commands:
 
 ```bash
-gtsfm hardware          # list detected CPU/GPU devices
-gtsfm viz               # open existing results
-gtsfm run --no-browser  # start the workspace without opening a browser
+uv run gtsfm hardware          # list detected CPU/GPU devices
+uv run gtsfm viz               # open existing results
+uv run gtsfm run --no-browser  # start the workspace without opening a browser
 ```
 
 For reusable compute settings, the existing **Cluster config (YAML)** field accepts
@@ -129,15 +100,16 @@ Additional Gaussian optimizer presets placed in `gtsfm/configs/gaussian_splattin
 
 The default VGGT checkpoint is downloaded from Hugging Face on first use when it is not already present. An explicitly configured checkpoint path is never replaced automatically.
 
-To run on a single Modal GPU, choose **Modal cloud** in Studio and connect your
-native Modal profile. Studio deploys the control service, stages the input
+To use Modal, choose **Modal cloud** in Studio and connect your native profile.
+Select **CPU only** under **Modal device** for SIFT with **No splats**, or
+select an NVIDIA GPU for Gaussian splatting. Studio deploys the control service, stages the input
 images, and brings the resulting reconstruction and splats back to the viewer.
 See [Studio execution](docs/setup/studio-execution.md) for setup and verification.
 
-GTSFM Studio is a strict TypeScript React application built with Vite and lightweight Radix UI primitives. Its FastAPI/Uvicorn backend publishes typed OpenAPI documentation at `/docs` and streams job, log, and live-splat state over WebSockets instead of polling the server. The checkout includes the compiled frontend and 3D viewer assets, so you can run Studio without Node.js or external CDNs. To work on the interface itself, use an editable installation from either setup guide, then start the Python API and Vite development server in separate terminals:
+GTSFM Studio is a strict TypeScript React application built with Vite and lightweight Radix UI primitives. Its FastAPI/Uvicorn backend publishes typed OpenAPI documentation at `/docs` and streams job, log, and live-splat state over WebSockets instead of polling the server. The checkout includes the compiled frontend and 3D viewer assets, so you can run Studio without Node.js or external CDNs. To work on the interface itself, start the Python API and Vite development server in separate terminals:
 
 ```bash
-gtsfm run --no-browser
+uv run gtsfm run --no-browser
 
 cd visualization/frontend
 pnpm install
@@ -153,7 +125,7 @@ For a quick hands-on example, check out this Colab notebook [![Colab notebook](h
 
 ## Usage Guide (Running 3D Reconstruction)
 
-Model checkpoints stay in the checkout and are excluded from installation packages. Use `uv sync` or an editable Conda installation to use weights from the checkout. For **SuperPoint, SuperGlue, or PatchMatchNet**, download the weights from the repository root before running reconstruction.
+Keep model checkpoints local. The editable checkout reads downloaded weights in place. For **SuperPoint, SuperGlue, or PatchMatchNet**, download the weights from the repository root before running reconstruction.
 
 ```bash
 bash scripts/download_model_weights.sh
@@ -161,7 +133,7 @@ bash scripts/download_model_weights.sh
 
 ### Running SfM  
 
-GTSfM provides a unified runner that supports all dataset types through Hydra configuration. These examples use the installed CLI: activate your Conda environment, use the uv-installed tool directly, or prefix commands with `uv run` for a uv development environment. The repository `./run` wrapper automatically selects uv when available, so use `gtsfm execute --` to keep the environment choice explicit.
+GTSfM uses Hydra to configure the reconstruction pipeline. The `./run` shortcut forwards its arguments to `uv run --locked gtsfm execute --`.
 
 To process a dataset containing only an **image directory and EXIF metadata**, ensure your dataset follows this structure:  
 
@@ -176,7 +148,7 @@ To process a dataset containing only an **image directory and EXIF metadata**, e
 Then, run the following command:  
 
 ```bash
-gtsfm execute -- --config_name {CONFIG_NAME} --loader olsson --dataset_dir {DATASET_DIR} --num_workers {NUM_WORKERS}
+uv run gtsfm execute -- --config_name {CONFIG_NAME} --loader olsson --dataset_dir {DATASET_DIR} --num_workers {NUM_WORKERS}
 ```
 
 ### Loader Options
@@ -206,7 +178,7 @@ Currently, we require **EXIF data** embedded into your images. Alternatively, yo
 
 Many other dask-related arguments are available. Run 
 ```bash
-gtsfm execute -- --help
+uv run gtsfm execute -- --help
 ```
 for more information.
 
@@ -214,7 +186,7 @@ for more information.
 
 Example (deep front-end on Olsson, single worker):
 ```bash
-gtsfm execute -- --dataset_dir tests/data/set1_lund_door \
+uv run gtsfm execute -- --dataset_dir tests/data/set1_lund_door \
       --config_name deep_front_end.yaml \
       --loader olsson \
       --num_workers 1 \
@@ -223,7 +195,7 @@ gtsfm execute -- --dataset_dir tests/data/set1_lund_door \
 
 For a dataset with metadata formatted in the COLMAP style:
 ```bash
-gtsfm execute -- --dataset_dir datasets/gerrard-hall \
+uv run gtsfm execute -- --dataset_dir datasets/gerrard-hall \
       --config_name deep_front_end.yaml \
       --loader colmap \
       --num_workers 5 \
@@ -239,7 +211,7 @@ You can monitor the distributed computation using the [Dask dashboard](http://lo
 To compare GTSFM output with COLMAP, use the following command:  
 
 ```bash
-gtsfm execute -- --config_name {CONFIG_NAME} --loader colmap --dataset_dir {DATASET_DIR} --num_workers {NUM_WORKERS} --max_frame_lookahead {MAX_FRAME_LOOKAHEAD}
+uv run gtsfm execute -- --config_name {CONFIG_NAME} --loader colmap --dataset_dir {DATASET_DIR} --num_workers {NUM_WORKERS} --max_frame_lookahead {MAX_FRAME_LOOKAHEAD}
 ```  
 
 ### Visualizing Results with Open3D  
@@ -247,7 +219,7 @@ gtsfm execute -- --config_name {CONFIG_NAME} --loader colmap --dataset_dir {DATA
 To visualize the reconstructed scene using **Open3D**, run:  
 
 ```bash
-python gtsfm/visualization/view_scene.py
+uv run python gtsfm/visualization/view_scene.py
 ```  
 
 ### Speeding Up Front-End Processing  
@@ -258,8 +230,7 @@ Refer to the detailed guide:
 
 ### Running GTSFM on a Multi-Machine Cluster  
 
-For users who want to run GTSFM on a **cluster of multiple machines**, follow the setup instructions here:  
-📄 [CLUSTER.md](https://github.com/borglab/gtsfm/tree/master/docs/deployment/CLUSTER.md)  
+See the [cluster guide](docs/deployment/CLUSTER.md) for SSH workers on Falcon and GPU jobs on PACE Phoenix.
 
 ### Where Are the Results Stored?  
 
@@ -272,7 +243,7 @@ For users who want to run GTSFM on a **cluster of multiple machines**, follow th
 We provide a preprocessing script to convert the camera poses estimated by GTSfM to [nerfstudio](https://docs.nerf.studio/en/latest/) format:
 
 ```bash
-python scripts/prepare_nerfstudio.py --results_path {RESULTS_DIR} --images_dir {IMAGES_DIR}
+uv run python scripts/prepare_nerfstudio.py --results_path {RESULTS_DIR} --images_dir {IMAGES_DIR}
 ```
 
 The results are stored in the nerfstudio_input subdirectory inside `{RESULTS_DIR}`, which can be used directly with nerfstudio if installed:
@@ -287,7 +258,7 @@ The runner supports all loaders through `--loader`, `--dataset_dir`, and `--imag
 
 **General pattern**
 ```bash
-gtsfm execute -- \
+uv run gtsfm execute -- \
   --config_name <config_file> \
   --loader <loader_type> \
   --dataset_dir <path> \
@@ -313,12 +284,12 @@ The following loader types are supported:
 
 For the complete list of available arguments for each loader, run:
 ```bash
-gtsfm execute -- --help
+uv run gtsfm execute -- --help
 ```
 
 ### Example: Olsson Loader (images + EXIF)
 ```bash
-gtsfm execute -- \
+uv run gtsfm execute -- \
   --config_name sift_front_end.yaml \
   --loader olsson \
   --dataset_dir /path/to/olsson_dataset \
@@ -327,7 +298,7 @@ gtsfm execute -- \
 
 ### Example: Colmap Loader (COLMAP text export)
 ```bash
-gtsfm execute -- \
+uv run gtsfm execute -- \
   --config_name sift_front_end.yaml \
   --loader colmap \
   --dataset_dir /path/to/colmap_dataset \

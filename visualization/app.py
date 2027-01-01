@@ -529,7 +529,7 @@ def create_app(
     """Create an isolated FastAPI workspace for ``base_dir``."""
 
     resolved_base = Path(base_dir).expanduser().resolve()
-    manager = job_manager or JobManager(resolved_base)
+    manager = job_manager or JobManager(Path(base_dir))
     configurations = execution_store or ExecutionStore()
     modal_account = ModalAccount()
 
@@ -911,7 +911,6 @@ def create_app(
             return {"deleted": name}
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=400, detail=f"Unable to delete configuration: {exc}") from exc
-
 
     @app.post("/api/experiments/import", dependencies=[Depends(require_api_key)])
     def import_experiment(payload: dict[str, Any]) -> dict[str, Any]:

@@ -5,6 +5,9 @@ from __future__ import annotations
 import importlib
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -109,7 +112,7 @@ def test_terminal_volume_reload_retries_until_results_are_visible(
     volume = ResultVolume()
     monkeypatch.setattr(modal_app, "workspace", volume)
     monkeypatch.setattr(modal_app, "job_state", {"__job_ids__": ["completed"], "completed": payload})
-    manager = modal_app.ModalGpuJobManager(tmp_path)
+    manager = modal_app.ModalJobManager(tmp_path)
 
     first = manager.get("completed")
     assert first.status == "running"
@@ -131,16 +134,17 @@ def test_modal_rejects_device_choices_it_cannot_honor_before_spawning(
     sys.modules.pop("visualization.modal_app", None)
     modal_app = importlib.import_module("visualization.modal_app")
     monkeypatch.setattr(modal_app, "job_state", {})
-    manager = modal_app.ModalGpuJobManager(tmp_path)
+    manager = modal_app.ModalJobManager(tmp_path)
 
     with pytest.raises(ValueError, match="runs on cuda:0"):
         manager.start({"execution_target": "local", "hardware": device})
     assert manager.list() == []
 
 
-def test_gpu_terminal_state_is_published_only_after_volume_commit(monkeypatch, tmp_path):
+@pytest.mark.parametrize("device,hardware", [("L4", "cuda:0"), ("CPU", "cpu")])
+def test_terminal_state_is_published_only_after_volume_commit(monkeypatch, tmp_path, device, hardware):
     """A polling control service cannot download an uncommitted terminal result."""
-    from types import SimpleNamespace
+    monkeypatch.setenv("GTSFM_MODAL_GPU", device)
 
     monkeypatch.setenv("MODAL_IS_REMOTE", "1")
     for name in ("HF_HOME", "TORCH_HOME", "TORCH_EXTENSIONS_DIR", "XDG_CACHE_HOME"):
@@ -162,7 +166,7 @@ def test_gpu_terminal_state_is_published_only_after_volume_commit(monkeypatch, t
 
     class Manager:
         def start(self, spec, *, job_id):
-            assert spec["hardware"] == "cuda:0"
+            assert spec["hardware"] == hardware
 
         def get(self, job_id):
             return job
@@ -172,7 +176,7 @@ def test_gpu_terminal_state_is_published_only_after_volume_commit(monkeypatch, t
     monkeypatch.setattr(modal_app, "WORKSPACE_MOUNT", str(tmp_path))
     monkeypatch.setattr(modal_app, "JobManager", lambda *args, **kwargs: Manager())
 
-    assert modal_app.gtsfm_gpu_job.local("finished", {})["status"] == "completed"
+    assert modal_app.gtsfm_reconstruction.local("finished", {})["status"] == "completed"
     assert events == [("commit", None), ("publish", "completed")]
 
 
@@ -193,7 +197,7 @@ def test_result_download_waits_for_successful_volume_reload(monkeypatch, tmp_pat
 
     monkeypatch.setattr(modal_app, "workspace", Volume())
     monkeypatch.setattr(modal_app, "job_state", {"__job_ids__": ["finished"], "finished": payload})
-    manager = modal_app.ModalGpuJobManager(tmp_path)
+    manager = modal_app.ModalJobManager(tmp_path)
     with TestClient(create_app(tmp_path, job_manager=manager)) as client:
         response = client.get("/api/jobs/finished/results")
         assert response.status_code == 409
@@ -230,12 +234,15 @@ def test_current_deployment_is_the_only_reusable_configuration(monkeypatch, tmp_
     assert second["id"] != first["id"]
     third = manager.start("ak-test", "as-test", "L4")
     assert third["id"] != first["id"]
-    assert len(scheduled) == 3
+    scheduled[-1].status = "completed"
+    cpu = manager.start("ak-test", "as-test", "CPU", cpu=2, memory_mb=8192)
+    assert cpu["gpu"] == "CPU"
+    assert cpu["id"] != third["id"]
+    assert len(scheduled) == 4
 
 
 def test_eager_gpu_status_and_native_cancellation_survive_controller_restart(monkeypatch, tmp_path):
     """The submit reply cannot overwrite early GPU progress or lose its call handle."""
-    from types import SimpleNamespace
 
     monkeypatch.setenv("MODAL_IS_REMOTE", "1")
     sys.modules.pop("visualization.modal_app", None)
@@ -262,12 +269,12 @@ def test_eager_gpu_status_and_native_cancellation_survive_controller_restart(mon
 
     monkeypatch.setattr(modal_app, "job_state", state)
     monkeypatch.setattr(modal_app, "workspace", SimpleNamespace(commit=lambda: None, reload=lambda: None))
-    monkeypatch.setattr(modal_app, "gtsfm_gpu_job", SimpleNamespace(spawn=spawn))
+    monkeypatch.setattr(modal_app, "gtsfm_reconstruction", SimpleNamespace(spawn=spawn))
     monkeypatch.setattr(modal_app.modal, "FunctionCall", SimpleNamespace(from_id=from_id))
 
-    manager = modal_app.ModalGpuJobManager(tmp_path)
+    manager = modal_app.ModalJobManager(tmp_path)
     created = manager.start({"hardware": "cuda:0", "api_key": "should-stay-local"})
-    restored = modal_app.ModalGpuJobManager(tmp_path)
+    restored = modal_app.ModalJobManager(tmp_path)
     assert restored.get(created["id"]).public()["log_tail"] == ["gpu began"]
     with pytest.raises(ValueError, match="already running"):
         restored.start({"hardware": "cuda:0"})
@@ -286,7 +293,57 @@ def test_gpu_call_delivered_after_stop_does_not_start_reconstruction(monkeypatch
         modal_app, "JobManager", lambda *_args, **_kwargs: pytest.fail("Late GPU call started a runner")
     )
 
-    assert modal_app.gtsfm_gpu_job.local("cold-job", {}) == stopped
+    assert modal_app.gtsfm_reconstruction.local("cold-job", {}) == stopped
+
+
+def test_cpu_workspace_dispatch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A CPU workspace advertises and dispatches only CPU reconstructions."""
+    monkeypatch.setenv("MODAL_IS_REMOTE", "1")
+    monkeypatch.setenv("GTSFM_MODAL_GPU", "CPU")
+    sys.modules.pop("visualization.modal_app", None)
+    app = importlib.import_module("visualization.modal_app")
+    catalog = app.modal_worker_hardware()
+    assert catalog["accelerator_count"] == 0
+    assert catalog["platform"]["cuda"] is None
+    assert [device["id"] for device in catalog["devices"]] == ["cpu"]
+    assert not catalog["devices"][0]["supports_gaussian_splatting"]
+    worker = Mock()
+    worker.spawn.return_value = SimpleNamespace(object_id="fc-cpu")
+    monkeypatch.setattr(app, "gtsfm_reconstruction", worker)
+    monkeypatch.setattr(app, "job_state", {})
+    monkeypatch.setattr(app, "workspace", Mock())
+    manager = app.ModalJobManager(tmp_path)
+    with pytest.raises(ValueError, match="runs on cpu"):
+        manager.start({"hardware": "cuda:0"})
+    for splat in ("gsplat", "anysplat"):
+        with pytest.raises(ValueError, match="requires a GPU"):
+            manager.start({"hardware": "cpu", "splat_implementation": splat})
+    worker.spawn.assert_not_called()
+    created = manager.start({"hardware": "cpu", "splat_implementation": "none"})
+    worker.spawn.assert_called_once()
+    assert worker.spawn.call_args.args[1]["hardware"] == "cpu"
+    assert created["command"] == ["modal", "gtsfm_cpu_job", created["id"]]
+
+
+@pytest.mark.parametrize("choice,expected_gpu", [("CPU", None), ("L4", "L4")])
+def test_modal_worker_resource_request(monkeypatch: pytest.MonkeyPatch, choice: str, expected_gpu: str | None) -> None:
+    """Verify the actual Modal resource request separately from the device shown in Studio."""
+    import modal
+
+    register = modal.App.function
+    requests = []
+
+    def capture(app: modal.App, *args: Any, **kwargs: Any) -> Any:
+        """Record requested resources while keeping Modal's real function registration."""
+        requests.append(kwargs.get("gpu"))
+        return register(app, *args, **kwargs)
+
+    monkeypatch.setenv("MODAL_IS_REMOTE", "1")
+    monkeypatch.setenv("GTSFM_MODAL_GPU", choice)
+    monkeypatch.setattr(modal.App, "function", capture)
+    sys.modules.pop("visualization.modal_app", None)
+    importlib.import_module("visualization.modal_app")
+    assert requests == [expected_gpu, None]
 
 
 def test_discover_modal_endpoint_closes_client_on_success_and_failure(

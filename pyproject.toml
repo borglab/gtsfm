@@ -1,20 +1,6 @@
-# ============================================================================
-# INSTALLATION INSTRUCTIONS
-# ============================================================================
-# From the repository root, initialize submodules before installing:
-#   git submodule update --init --recursive
-# uv tool: uv tool install --python 3.12 .
-# Conda: activate a Python 3.12 environment, then python -m pip install .
-# Run Studio after either installation: gtsfm run
-# See docs/setup/uv-setup.md and docs/setup/conda-setup.md for development
-# environments, PyTorch builds, and optional AnySplat tracking dependencies.
-# Graphviz is optional for process-graph export. Node.js and a JavaScript
-# package manager are needed only for Studio frontend development.
-# ============================================================================
+# From a checkout with initialized submodules, run uv sync --locked --python 3.12.
+# See docs/setup/uv-setup.md for optional dependencies and cluster deployment.
 
-# ============================================================================
-# Project Metadata
-# ============================================================================
 [project]
 name = "gtsfm"
 version = "0.2.0"
@@ -37,7 +23,7 @@ dependencies = [
     "dask==2026.7.1",
     "distributed==2026.7.1",
     "lz4==4.4.4",
-    "msgpack==1.2.3",  # Note: msgpack-python in conda, msgpack in PyPI
+    "msgpack==1.2.3",
     "bokeh==3.8.2",  # Upgrade with Distributed and verify performance reports and dashboard shutdown.
     "toolz==1.1.0",
     "tornado==6.6.2",
@@ -67,7 +53,7 @@ dependencies = [
     "tabulate",
     "simplejson",
     "pyparsing>=3.0.9",
-    "psycopg2-binary",  # Note: psycopg2 in conda, psycopg2-binary in PyPI (easier to install)
+    "psycopg2-binary",
     
     # Testing
     "parameterized",
@@ -79,7 +65,7 @@ dependencies = [
     
     # Computer vision
     "opencv-python>=4.5.4.60",
-    "pydegensac",
+    "pydegensac>=0.3.0",  # Older releases can classify every match as an inlier with NumPy 2.
     "colour",
     "trimesh[easy]",
     "gtsam==4.3.0",
@@ -138,8 +124,14 @@ multi-gpu = [
     "cuda-bindings>=12.9.8,<13 ; sys_platform == 'linux'",  # cuda.core checks this minimum at import time.
 ]
 
+# PyG provides this extension for the locked CPython, Torch and CUDA combination.
+anysplat = [
+    "torch-scatter ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+
 # All optional features combined (for power users and clusters)
 all = [
+    "torch-scatter ; sys_platform == 'linux' and platform_machine == 'x86_64'",
     "xformers==0.0.30 ; sys_platform == 'linux'",
     "dask-cuda>=24.8.0 ; sys_platform == 'linux'",
     "cuda-bindings>=12.9.8,<13 ; sys_platform == 'linux'",  # keep in sync with multi-gpu
@@ -167,6 +159,7 @@ dev = [
 # Dependency Sources
 # ============================================================================
 [tool.uv.sources]
+torch-scatter = { url = "https://data.pyg.org/whl/torch-2.7.0%2Bcu128/torch_scatter-2.1.2%2Bpt27cu128-cp312-cp312-linux_x86_64.whl" }
 # PyTorch: Use CUDA 12.8 on Linux (for Blackwell support), CPU on macOS
 torch = [
     { index = "pytorch-cu128", marker = "sys_platform == 'linux'" },
@@ -183,11 +176,6 @@ torchvision = [
 [[tool.uv.index]]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
-explicit = true
-
-[[tool.uv.index]]
-name = "pytorch-cu121"
-url = "https://download.pytorch.org/whl/cu121"
 explicit = true
 
 [[tool.uv.index]]

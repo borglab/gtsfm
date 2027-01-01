@@ -222,3 +222,38 @@ def test_cpu_control_node_can_bind_a_gpu_on_ssh_workers(tmp_path, monkeypatch):
         tmp_path / "out",
     )
     assert env == {"CUDA_VISIBLE_DEVICES": "1", "GTSFM_SELECTED_DEVICE": "cuda:1"}
+
+
+def test_studio_tunnels_single_host_and_preserves_mount_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A shared alias may resolve differently on the controller and worker."""
+    shared = tmp_path / "shared"
+    storage = tmp_path / "storage"
+    (storage / "dataset" / "images").mkdir(parents=True)
+    shared.symlink_to(storage, target_is_directory=True)
+    manager = JobManager(shared / "results")
+    monkeypatch.setattr(manager, "_run", lambda job, env: None)
+    try:
+        job = manager.start(
+            {
+                "dataset_dir": str(shared / "dataset"),
+                "images_dir": str(shared / "dataset" / "images"),
+                "loader": "olsson",
+                "config_name": "unified",
+                "dask_worker_hosts": "falcon",
+                "dask_worker_python": "/env/bin/python",
+                "dask_tmpdir": "/remote/scratch",
+            }
+        )
+        cmd = job["command"]
+        config = yaml.safe_load(Path(cmd[cmd.index("--cluster_config") + 1]).read_text())
+        assert config["_target_"] == "gtsfm.utils.ssh_cluster.TunneledSSHCluster"
+        assert config["hosts"] == ["falcon", "falcon"]
+        assert config["remote_python"] == "/env/bin/python"
+        assert config["worker_options"]["local_directory"] == "/remote/scratch"
+        assert "--dask_tmpdir" not in cmd
+        assert cmd[cmd.index("--dataset_dir") + 1] == str(shared / "dataset")
+        assert cmd[cmd.index("--images_dir") + 1] == str(shared / "dataset" / "images")
+        assert Path(cmd[cmd.index("--output_root") + 1]).parent == shared / "results" / "runs"
+        assert Path(job["output_root"]).parent == storage / "results" / "runs"
+    finally:
+        manager.shutdown()

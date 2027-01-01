@@ -1,6 +1,10 @@
 # SSH login credentials for remote cluster
 # username: ${SSH_USERNAME}
 
+# Defaults to the local interpreter path. Override here or with GTSFM_REMOTE_PYTHON
+# if the remote checkout is elsewhere.
+# remote_python: /absolute/path/to/gtsfm/.venv/bin/python
+
 # Dask scheduler configuration, local
 scheduler:
   port: 8788                 # Port for Dask scheduler to listen on

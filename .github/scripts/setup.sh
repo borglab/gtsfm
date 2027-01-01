@@ -1,19 +1,7 @@
-#!/bin/bash
-
-##########################################################
-# GTSFM Environment Setup Script (uv version)
-##########################################################
-
-echo "Running .github/scripts/setup.sh..."
-
-cd $GITHUB_WORKSPACE
-
-##########################################################
-# Git submodules
-##########################################################
+#!/usr/bin/env bash
+# Prepare the same editable checkout for tests and benchmarks.
+set -euo pipefail
+cd "$GITHUB_WORKSPACE"
 git submodule update --init --recursive
-
-##########################################################
-# Download pre-trained model weights
-##########################################################
+uv sync --locked --python 3.12 --extra anysplat
 ./scripts/download_model_weights.sh
