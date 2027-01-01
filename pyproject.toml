@@ -31,7 +31,7 @@ dependencies = [
     # Core functionality and APIs
     "hydra-core>=1.3.8",
     "matplotlib>=3.5",
-    "modal>=1.6.3",  # Supports the 2026.10 image builder used by new Modal workspaces.
+    "modal>=1.7.0",  # Supports client.close() and the 2026.10 image builder used by Modal workspaces.
     "networkx",
     "numpy==2.2.6",
     "open3d",

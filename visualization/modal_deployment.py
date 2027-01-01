@@ -9,13 +9,16 @@ import signal
 import subprocess
 import sys
 import threading
+import tomllib
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from visualization.source_identity import source_identity
+
+DEFAULT_MODAL_IMAGE_BUILDER_VERSION = "2026.10"
 
 SUPPORTED_MODAL_DEVICES = {
     "CPU",
@@ -41,6 +44,41 @@ def modal_workspace_api_key(token_id: str, token_secret: str) -> str:
         hashlib.sha256,
     ).hexdigest()
     return f"gtsfm_{digest}"
+
+
+def _modal_profile_image_builder_version(env: Mapping[str, str]) -> str | None:
+    """Read an explicit image_builder_version from the active Modal profile, if configured.
+
+    Args:
+        env: Environment variables used to locate the Modal config file and active profile.
+
+    Returns:
+        Configured image builder version string, or None when unset or unreadable.
+    """
+
+    config_path = Path(env.get("MODAL_CONFIG_PATH") or Path.home() / ".modal.toml").expanduser()
+    if not config_path.is_file():
+        return None
+    try:
+        config_data = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return None
+    if not isinstance(config_data, dict):
+        return None
+
+    profile = env.get("MODAL_PROFILE")
+    if not profile:
+        profile = next(
+            (key for key, values in config_data.items() if isinstance(values, dict) and values.get("active") is True),
+            "default",
+        )
+    profile_data = config_data.get(profile)
+    if not isinstance(profile_data, dict):
+        return None
+    version = profile_data.get("image_builder_version")
+    if isinstance(version, str) and version.strip():
+        return version.strip()
+    return None
 
 
 def find_source_root() -> Path:
@@ -246,6 +284,8 @@ class ModalDeploymentManager:
 
     def _run(self, deployment: ModalDeployment, source_root: Path) -> None:
         env = os.environ.copy()
+        if not env.get("MODAL_IMAGE_BUILDER_VERSION") and _modal_profile_image_builder_version(env) is None:
+            env["MODAL_IMAGE_BUILDER_VERSION"] = DEFAULT_MODAL_IMAGE_BUILDER_VERSION
         source = deployment.source or source_identity(source_root)
         env.update(
             {

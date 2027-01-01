@@ -93,8 +93,8 @@ local in the submitted record; executed source/runtime identity comes from the w
 when recorded. Source-photo resolution uses original uploaded inputs or downloaded
 sample imagery.
 
-Use Modal SDK 1.6.3 or newer for the selected image builder; `uv sync` installs the
-locked integration. Account approval, GPU access and available capacity are controlled
+Studio requires Modal SDK 1.7.0 or newer. `uv sync` installs the locked
+version. Account approval, GPU access and available capacity are controlled
 by Modal. A deployed and healthy control service does not prove GPU execution or
 successful result transfer. Verify the FunctionCall and worker container state after
 completion/cancellation; a configured scale-down window alone is not E2E evidence.
