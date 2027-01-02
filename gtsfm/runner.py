@@ -225,13 +225,8 @@ class GtsfmRunner:
 
         return parser
 
-    def _construct_scene_optimizer(self) -> "SceneOptimizer":
-        """Construct scene optimizer.
-
-        All configs are relative to the gtsfm module.
-        """
-        from gtsfm.scene_optimizer import SceneOptimizer
-
+    def _compose_scene_config(self) -> DictConfig:
+        """Compose the scene configuration with the selected presets and CLI overrides."""
         logger.info(f"📁 Config File: {self.parsed_args.config_name}")
         with hydra.initialize_config_module(config_module="gtsfm.configs", version_base=None):
             overrides = ["+output_root=" + str(self.parsed_args.output_root)]
@@ -243,8 +238,14 @@ class GtsfmRunner:
                 build_loader_overrides(self.parsed_args, default_max_resolution=self.parsed_args.max_resolution)
             )
 
-            if getattr(self.parsed_args, "graph_partitioner", None):
-                overrides.append(f"+graph_partitioner={self.parsed_args.graph_partitioner}")
+            if name := self.parsed_args.graph_partitioner:
+                overrides.append(f"+graph_partitioner={name}")
+                # Hydra merges config groups. Clear inherited options when switching implementations,
+                # before applying explicit CLI overrides to the selected preset.
+                original = hydra.compose(self.parsed_args.config_name).get("graph_partitioner")
+                preset = hydra.compose(f"graph_partitioner/{name}").graph_partitioner
+                if original and original._target_ != preset._target_:
+                    overrides.extend(f"~graph_partitioner.{key}" for key in original if key not in preset)
 
             if getattr(self, "_hydra_cli_overrides", None):
                 overrides.extend(self._hydra_cli_overrides)
@@ -254,6 +255,13 @@ class GtsfmRunner:
                 overrides=overrides,
             )
         self._set_frontend_overwrites(main_cfg)
+        return main_cfg
+
+    def _construct_scene_optimizer(self) -> "SceneOptimizer":
+        """Construct the scene optimizer from the effective configuration."""
+        from gtsfm.scene_optimizer import SceneOptimizer
+
+        main_cfg = self._compose_scene_config()
         log_full_configuration(main_cfg, logger)
         logger.info("⏳ Instantiating ..")
         scene_optimizer: SceneOptimizer = instantiate(main_cfg)

@@ -4,9 +4,11 @@ from pathlib import Path
 
 import hydra
 import pytest
+from hydra.utils import instantiate
 from omegaconf import OmegaConf
 
 import gtsfm.runner as runner_module
+from gtsfm.graph_partitioner import Binary, Metis
 from gtsfm.runner import GtsfmRunner
 
 
@@ -62,6 +64,26 @@ def test_local_yaml_is_instantiated_authoritatively(tmp_path: Path, monkeypatch:
     assert instantiated[0]["n_workers"] == 2
     assert instantiated[0]["threads_per_worker"] == 3
     assert "memory_limit" not in instantiated[0]
+
+
+@pytest.mark.parametrize("overrides, depth", [([], 2), (["graph_partitioner.max_depth=3"], 3)])
+def test_binary_partitioner_replaces_metis_settings(overrides: list[str], depth: int) -> None:
+    """Switching to Binary drops METIS options while honoring explicit depth overrides."""
+    model = "vggt_sift_frontend_megaloc_phototourism_16gb"
+    runner = GtsfmRunner(["--config_name", model, "--graph_partitioner", "binary", *overrides])
+    partitioner = instantiate(runner._compose_scene_config().graph_partitioner)
+    assert isinstance(partitioner, Binary)
+    assert partitioner.max_depth == depth
+
+
+@pytest.mark.parametrize("args", [[], ["--graph_partitioner", "metis"]])
+def test_metis_partitioner_keeps_model_limits(args: list[str]) -> None:
+    """Retain the 16 GB model's camera limits when using its default partitioner."""
+    runner = GtsfmRunner(["--config_name", "vggt_sift_frontend_megaloc_phototourism_16gb", *args])
+    config = runner._compose_scene_config().graph_partitioner
+    assert isinstance(instantiate(config), Metis)
+    assert config.min_cameras_to_partition == 12
+    assert config.max_cameras == 20
 
 
 @pytest.mark.parametrize(
