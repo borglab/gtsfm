@@ -302,11 +302,11 @@ class LoaderBase(GTSFMProcess):
             index: The index to fetch.
 
         Returns:
-            GT intrinsics for the given camera.
+            Rescaled ground-truth intrinsics, or None when the loader has no reference calibration.
         """
         intrinsics_full_res = self.get_gt_camera_intrinsics_full_res(index)
         if intrinsics_full_res is None:
-            raise ValueError(f"No intrinsics found for index {index}.")
+            return None
 
         return self.__rescale_intrinsics(intrinsics_full_res, index)
 
