@@ -9,6 +9,7 @@ __all__ = [
     "Astrovision",
     "Colmap",
     "Hilti",
+    "ImageFolder",
     "Mobilebrick",
     "Olsson",
     "OneDSFM",
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
     from .astrovision_loader import AstrovisionLoader as Astrovision
     from .colmap_loader import ColmapLoader as Colmap
     from .hilti_loader import HiltiLoader as Hilti
+    from .image_folder_loader import ImageFolderLoader as ImageFolder
     from .mobilebrick_loader import MobilebrickLoader as Mobilebrick
     from .olsson_loader import OlssonLoader as Olsson
     from .one_d_sfm_loader import OneDSFMLoader as OneDSFM
@@ -34,6 +36,7 @@ _MOD_MAP = {
     "Astrovision": ("gtsfm.loader.astrovision_loader", "AstrovisionLoader"),
     "Colmap": ("gtsfm.loader.colmap_loader", "ColmapLoader"),
     "Hilti": ("gtsfm.loader.hilti_loader", "HiltiLoader"),
+    "ImageFolder": ("gtsfm.loader.image_folder_loader", "ImageFolderLoader"),
     "Mobilebrick": ("gtsfm.loader.mobilebrick_loader", "MobilebrickLoader"),
     "Olsson": ("gtsfm.loader.olsson_loader", "OlssonLoader"),
     "OneDSFM": ("gtsfm.loader.one_d_sfm_loader", "OneDSFMLoader"),

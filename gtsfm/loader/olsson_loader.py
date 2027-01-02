@@ -11,14 +11,12 @@ import numpy as np
 import scipy.io  # type: ignore
 from gtsam import Cal3Bundler, Pose3, SfmTrack  # type: ignore
 
-import gtsfm.utils.io as io_utils
 import gtsfm.utils.verification as verification_utils
-from gtsfm.common.image import Image
 from gtsfm.common.sfm_track import SfmMeasurement, SfmTrack2d
-from gtsfm.loader.loader_base import LoaderBase
+from gtsfm.loader.image_folder_loader import ImageFolderLoader
 
 
-class OlssonLoader(LoaderBase):
+class OlssonLoader(ImageFolderLoader):
     """Simple loader class that reads any of Carl Olsson's datasets from a folder on disk.
 
     Ref: http://www.maths.lth.se/matematiklth/personal/calle/dataset/dataset.html
@@ -52,29 +50,26 @@ class OlssonLoader(LoaderBase):
             images_dir: Path to images directory. If None, defaults to {dataset_dir}/images.
             use_gt_intrinsics: Whether to use ground truth intrinsics.
             use_gt_extrinsics: Whether to use ground truth extrinsics.
+            max_frame_lookahead: Maximum separation between image indices in a valid pair.
             max_resolution: Integer representing maximum length of image's short side, i.e.
                the smaller of the height/width of the image. e.g. for 1080p (1920 x 1080),
                max_resolution would be 1080. If the image resolution max(height, width) is
                greater than the max_resolution, it will be downsampled to match the max_resolution.
+            input_worker: Dask worker address for image loading.
         """
-        super().__init__(max_resolution, input_worker)
-        self._dataset_dir = dataset_dir
-        self._images_dir = images_dir or os.path.join(dataset_dir, "images")
+        super().__init__(
+            dataset_dir=dataset_dir,
+            images_dir=images_dir or os.path.join(dataset_dir, "images"),
+            max_resolution=max_resolution,
+            input_worker=input_worker,
+        )
         self._use_gt_intrinsics = use_gt_intrinsics
         self._use_gt_extrinsics = use_gt_extrinsics
         self._max_frame_lookahead = max_frame_lookahead
 
-        self._image_paths = io_utils.get_sorted_image_names_in_dir(self._images_dir)
-        self._num_imgs = len(self._image_paths)
-
-        if self._num_imgs == 0:
-            raise RuntimeError(
-                f"Loader could not find any images with the specified file extension in {self._images_dir}"
-            )
-
         cam_matrices_fpath = os.path.join(self._dataset_dir, "data.mat")
         if not Path(cam_matrices_fpath).exists():
-            # Not available, so no choice
+            self._K = None
             self._use_gt_intrinsics = False
             self._use_gt_extrinsics = False
             return
@@ -148,58 +143,23 @@ class OlssonLoader(LoaderBase):
 
         return tracks
 
-    def image_filenames(self) -> List[str]:
-        """Return the file names corresponding to each image index."""
-        return [Path(fpath).name for fpath in self._image_paths]
-
-    def __len__(self) -> int:
-        """The number of images in the dataset.
-
-        Returns:
-            the number of images.
-        """
-        return self._num_imgs
-
-    def get_image_full_res(self, index: int) -> Image:
-        """Get the image at the given index, at full resolution.
-
-        Args:
-            index: the index to fetch.
-
-        Raises:
-            IndexError: if an out-of-bounds image index is requested.
-
-        Returns:
-            Image: the image at the query index.
-        """
-
-        if index < 0 or index >= len(self):
-            raise IndexError("Image index is invalid")
-
-        return io_utils.load_image(self._image_paths[index])
-
     def get_camera_intrinsics_full_res(self, index: int) -> Optional[Cal3Bundler]:
-        """Get the camera intrinsics at the given index, valid for a full-resolution image.
+        """Use the requested Olsson calibration or EXIF, without a heuristic fallback."""
+        if self._use_gt_intrinsics:
+            return self.get_gt_camera_intrinsics_full_res(index)
+        return self.get_image_full_res(index).get_intrinsics_from_exif()
 
-        Args:
-            the index to fetch.
-
-        Returns:
-            intrinsics for the given camera.
-        """
-        if not self._use_gt_intrinsics:
-            # get intrinsics from exif
-            intrinsics = io_utils.load_image(self._image_paths[index]).get_intrinsics_from_exif()
-
-        else:
-            intrinsics = Cal3Bundler(
-                fx=min(self._K[0, 0], self._K[1, 1]),
-                k1=0,
-                k2=0,
-                u0=self._K[0, 2],
-                v0=self._K[1, 2],
-            )
-        return intrinsics
+    def get_gt_camera_intrinsics_full_res(self, index: int) -> Optional[Cal3Bundler]:
+        """Return the calibration from data.mat when available, independent of the input calibration."""
+        if self._K is None:
+            return None
+        return Cal3Bundler(
+            fx=min(self._K[0, 0], self._K[1, 1]),
+            k1=0,
+            k2=0,
+            u0=self._K[0, 2],
+            v0=self._K[1, 2],
+        )
 
     def get_camera_pose(self, index: int) -> Optional[Pose3]:
         """Get the camera pose (in world coordinates) at the given index.

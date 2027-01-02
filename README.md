@@ -275,6 +275,7 @@ The following loader types are supported:
 - `colmap` - COLMAP format datasets
 - `hilti` - Hilti SLAM challenge datasets  
 - `astrovision` - AstroVision space datasets
+- `image_folder` - JPEG or PNG photographs in a folder, with or without EXIF
 - `olsson` - Olsson format datasets
 - `argoverse` - Argoverse autonomous driving datasets
 - `mobilebrick` - MobileBrick datasets
@@ -286,6 +287,18 @@ For the complete list of available arguments for each loader, run:
 ```bash
 uv run gtsfm execute -- --help
 ```
+
+### Example: Image folder
+
+```bash
+uv run gtsfm execute -- --config_name vggt --loader image_folder --dataset_dir /path/to/photos
+```
+
+The loader reads files in filename order from `images/` if present, otherwise from the dataset root.
+Use `--images_dir` to select a different folder. For photos without usable EXIF calibration, the
+initial focal length is `1.2 × max(width, height)` in pixels. Set `loader.default_focal_length_factor`
+to change the multiplier or `loader.enable_no_exif=false` to skip those photos.
+The loader reports no ground truth. Use `olsson` to load reference calibration, poses, and tracks from `data.mat`.
 
 ### Example: Olsson Loader (images + EXIF)
 ```bash

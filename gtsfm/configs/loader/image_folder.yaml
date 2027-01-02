@@ -1,0 +1,7 @@
+_target_: gtsfm.loader.ImageFolder
+dataset_dir: ???
+images_dir: null
+max_resolution: 760
+enable_no_exif: true
+default_focal_length_factor: 1.2
+input_worker: null
